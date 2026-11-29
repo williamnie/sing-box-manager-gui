@@ -1,0 +1,396 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/xiaobei/singbox-manager/internal/configpatch"
+	"github.com/xiaobei/singbox-manager/internal/daemon"
+	"github.com/xiaobei/singbox-manager/internal/storage"
+)
+
+type patchTestProcess struct {
+	*fakeProcess
+	failApply  bool
+	afterApply func()
+}
+
+func (p *patchTestProcess) ApplyConfig(raw []byte) error {
+	if p.failApply {
+		return errors.New("simulated apply failure")
+	}
+	if err := p.fakeProcess.ApplyConfig(raw); err != nil {
+		return err
+	}
+	if p.afterApply != nil {
+		p.afterApply()
+	}
+	return nil
+}
+
+func TestConfigPatchDraftPublishAndRemoval(t *testing.T) {
+	s := testServer(t)
+	core := &patchTestProcess{fakeProcess: &fakeProcess{path: s.resolvePath(s.store.GetSettings().ConfigPath)}}
+	s.processManager = core
+	path := "/api/config/patch"
+	if response := request(s, "GET", path, nil, nil, ""); response.Code != 401 {
+		t.Fatal(response.Code)
+	}
+	cookie := setup(t, s)
+	if response := request(s, "GET", path, nil, cookie, ""); response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("patch draft may be cached")
+	}
+	call := func(method, endpoint string, payload any, status int) map[string]json.RawMessage {
+		t.Helper()
+		response := request(s, method, endpoint, payload, cookie, "")
+		if response.Code != status {
+			t.Fatalf("%s %s: got %d, want %d: %s", method, endpoint, response.Code, status, response.Body.String())
+		}
+		var result struct {
+			Data map[string]json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result.Data
+	}
+	field := func(data map[string]json.RawMessage, name string) string {
+		t.Helper()
+		var value string
+		if err := json.Unmarshal(data[name], &value); err != nil {
+			t.Fatalf("missing %s: %v", name, err)
+		}
+		return value
+	}
+	runningConfig := func() string {
+		t.Helper()
+		raw, err := os.ReadFile(core.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	save := func(patch string) {
+		t.Helper()
+		revision := field(call("GET", path, nil, 200), "revision")
+		call("PUT", path, map[string]string{"revision": revision, "patch": patch}, 200)
+	}
+	check := func() string {
+		t.Helper()
+		return field(call("POST", "/api/config/check?patch=draft", nil, 200), "revision")
+	}
+	apply := func(revision string, status int) {
+		t.Helper()
+		call("POST", "/api/config/apply?patch=draft", map[string]string{"revision": revision}, status)
+	}
+
+	const draft = `[
+	  {"op":"add","path":"/inbounds/-","value":{"type":"mixed","tag":"work-in","listen":"127.0.0.1","listen_port":2081,"users":[{"username":"work","password":"patch-private"}]}},
+	  {"op":"replace","path":"/log/level","value":"debug"},
+	  {"op":"add","path":"/outbounds/-","value":{"type":"direct","tag":"patched-direct"}},
+	  {"op":"add","select":"$.outbounds[?@.tag == 'patched-direct']","path":"/connect_timeout","value":"5s"},
+	  {"op":"replace","path":"/route/final","value":"patched-direct"},
+	  {"op":"insert_after","select":"$.route.rules[?@.action == 'hijack-dns' && @.protocol == 'dns']","value":{"domain_suffix":["inserted.example.test"],"action":"route","outbound":"patched-direct"}},
+	  {"op":"add","path":"/dns/disable_cache","value":true},
+	  {"op":"test","select":"$.inbounds[?@.users[0].password == 'patch-private'].tag","value":"work-in"}
+	]`
+	originalRevision := field(call("GET", path, nil, 200), "revision")
+	save(draft)
+	call("PUT", path, map[string]string{"revision": originalRevision, "patch": "[]"}, http.StatusConflict)
+	diff := call("GET", "/api/config/diff?patch=draft&view=preview", nil, 200)
+	if candidate := field(diff, "candidate"); !strings.Contains(candidate, "work-in") || strings.Contains(candidate, "patch-private") {
+		t.Fatalf("bad candidate preview: %s", candidate)
+	}
+	var changes []configpatch.Change
+	if err := json.Unmarshal(diff["patch_changes"], &changes); err != nil || len(changes) != 8 {
+		t.Fatalf("invalid preview operations: %v (%d operations)", err, len(changes))
+	}
+	if bytes.Contains(diff["patch_changes"], []byte("patch-private")) {
+		t.Fatal("preview exposed a selector literal")
+	}
+	if change := changes[5]; change.Op != "insert_after" || change.MatchedPath == nil || *change.MatchedPath != "/route/rules/1" || change.Path != "/route/rules/2" {
+		t.Fatalf("invalid anchor preview: %+v", change)
+	}
+	var info configPreviewInfo
+	if err := json.Unmarshal(diff["candidate_info"], &info); err != nil {
+		t.Fatal(err)
+	}
+	download := request(s, "GET", "/api/config/download?source=candidate&patch=draft&hash="+info.Hash, nil, cookie, "")
+	if download.Code != 200 || !strings.Contains(download.Body.String(), "work-in") || strings.Contains(download.Body.String(), "patch-private") {
+		t.Fatalf("bad draft download: %d", download.Code)
+	}
+	if err := s.autoApplyConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(runningConfig(), "work-in") {
+		t.Fatal("unpublished patch reached automatic apply")
+	}
+
+	revision := check()
+	settings := s.store.GetSettings()
+	settings.MixedPort += 2
+	if err := s.store.UpdateSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	apply(revision, 409)
+	revision = check()
+	before := runningConfig()
+	core.failApply = true
+	apply(revision, 400)
+	if got := s.store.GetConfigPatch(); got.Draft != draft || got.Published != "" || runningConfig() != before {
+		t.Fatal("failure changed the active patch or running configuration")
+	}
+	core.failApply = false
+	apply(revision, 200)
+	if got := runningConfig(); !strings.Contains(got, "work-in") || !strings.Contains(got, "patch-private") ||
+		!strings.Contains(got, `"level": "debug"`) || !strings.Contains(got, `"final": "patched-direct"`) ||
+		!strings.Contains(got, `"disable_cache": true`) || !strings.Contains(got, `"connect_timeout": "5s"`) ||
+		!strings.Contains(got, "inserted.example.test") {
+		t.Fatal("published configuration did not include the changes to listeners, log, route and DNS")
+	}
+	if binary := os.Getenv("SBM_TEST_SINGBOX"); binary != "" {
+		kernel := daemon.NewProcessManager(binary, core.path, s.store.GetDataDir())
+		if err := kernel.CheckConfig([]byte(runningConfig())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopened, err := storage.NewJSONStore(s.store.GetDataDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reopened.GetConfigPatch().Published != draft {
+		t.Fatal("publication did not survive reopening the data store")
+	}
+	save(`[{"op":"remove","select":"$.outbounds[?@.tag == 'nonexistent']"}]`)
+	badPreview := request(s, "GET", "/api/config/diff?patch=draft&view=preview", nil, cookie, "")
+	if badPreview.Code != 400 || !strings.Contains(badPreview.Body.String(), "命中 0 个") {
+		t.Fatalf("missing selector preview error: %d %s", badPreview.Code, badPreview.Body)
+	}
+	call("POST", "/api/config/check?patch=draft", nil, 400)
+	if s.store.GetConfigPatch().Published != draft || !strings.Contains(runningConfig(), "inserted.example.test") {
+		t.Fatal("failed selector changed active patch or configuration")
+	}
+	save("[]")
+	if err := s.autoApplyConfig(); err != nil || !strings.Contains(runningConfig(), "work-in") {
+		t.Fatalf("clearing the draft changed automatic apply: %v", err)
+	}
+	apply(check(), 200)
+	if strings.Contains(runningConfig(), "work-in") || s.store.GetConfigPatch() != (storage.ConfigPatch{}) {
+		t.Fatal("publishing an empty draft did not remove the patch")
+	}
+}
+
+func TestConfigPatchInterruptedApplyRestoresUncommittedConfig(t *testing.T) {
+	s := testServer(t)
+	path := s.resolvePath(s.store.GetSettings().ConfigPath)
+	original := []byte(`{"old":true}`)
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	patch := storage.ConfigPatch{Draft: `[{"op":"replace","path":"/log/level","value":"debug"}]`}
+	if err := s.store.UpdateConfigPatch(patch); err != nil {
+		t.Fatal(err)
+	}
+	s.processManager = &patchTestProcess{fakeProcess: &fakeProcess{path: path}, afterApply: func() {
+		info, err := os.Stat(s.configPatchPublicationPath())
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Error("recovery record must exist with private permissions before applying")
+		}
+		if s.store.GetConfigPatch() != patch {
+			t.Error("patch became published before ApplyConfig returned")
+		}
+		panic("simulated interruption after writing the candidate")
+	}}
+	raw, _, err := s.buildPatchDraft(s.store.Snapshot(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := request(s, "POST", "/api/config/apply?patch=draft", map[string]string{"revision": patchCheckRevision(raw, patch)}, setup(t, s), "")
+	if res.Code != 500 {
+		t.Fatal(res.Code, res.Body.String())
+	}
+	if current, err := os.ReadFile(path); err != nil || !bytes.Equal(current, original) || s.store.GetConfigPatch() != patch || s.configPatchPublicationPending() {
+		t.Fatalf("interrupted publish was not rolled back: %v", err)
+	}
+}
+
+func TestConfigPatchRecoveryOnStartup(t *testing.T) {
+	for _, tc := range []struct {
+		name                                    string
+		committed, hadConfig, externallyChanged bool
+	}{
+		{name: "uncommitted", hadConfig: true},
+		{name: "uncommitted first configuration"},
+		{name: "committed", committed: true, hadConfig: true},
+		{name: "external change", hadConfig: true, externallyChanged: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testServer(t)
+			draft := storage.ConfigPatch{Draft: `[{"op":"replace","path":"/log/level","value":"debug"}]`}
+			published := storage.ConfigPatch{Draft: draft.Draft, Published: draft.Draft}
+			patch := draft
+			if tc.committed {
+				patch = published
+			}
+			if err := s.store.UpdateConfigPatch(patch); err != nil {
+				t.Fatal(err)
+			}
+			previous := []byte(nil)
+			if tc.hadConfig {
+				previous = []byte(`{"old":true}`)
+			}
+			candidate := []byte(`{"candidate":true}`)
+			core := &fakeProcess{path: s.resolvePath(s.store.GetSettings().ConfigPath)}
+			s.processManager = core
+			point := configPatchPublication{
+				Before: patchRevision(draft), After: patchRevision(published), Candidate: configHash(candidate),
+				Config: previous, ConfigExists: tc.hadConfig, BootID: s.bootID(),
+			}
+			current := candidate
+			if tc.externallyChanged {
+				current = []byte(`{"changed":true}`)
+			}
+			if err := os.WriteFile(core.path, current, 0600); err != nil {
+				t.Fatal(err)
+			}
+			record, err := json.Marshal(point)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := privateWrite(s.configPatchPublicationPath(), record); err != nil {
+				t.Fatal(err)
+			}
+			s.store, err = storage.NewJSONStore(s.store.GetDataDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.RecoverConfigPatchPublication(); (err != nil) != tc.externallyChanged {
+				t.Fatalf("unexpected startup recovery result: %v", err)
+			}
+			if s.store.GetConfigPatch() != patch || s.configPatchPublicationPending() != tc.externallyChanged {
+				t.Fatal("recovery left unexpected publication state")
+			}
+			want := previous
+			if tc.committed || tc.externallyChanged {
+				want = current
+			}
+			got, exists, err := s.readAppliedConfig()
+			if err != nil || exists != (want != nil) || !bytes.Equal(got, want) {
+				t.Fatalf("unexpected restored configuration: %s, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestConfigPatchUsesExistingGatewayTopology(t *testing.T) {
+	s, core, helper := prepareGateway(t)
+	cookie := setup(t, s)
+	draft := storage.ConfigPatch{Draft: `[{"op":"add","path":"/inbounds/-","value":{"type":"http","tag":"extra-http","listen":"127.0.0.1","listen_port":2081}}]`}
+	if err := s.store.UpdateConfigPatch(draft); err != nil {
+		t.Fatal(err)
+	}
+	publish := func() int {
+		t.Helper()
+		data := s.store.Snapshot()
+		raw, _, err := s.buildPatchDraft(data, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := request(s, "POST", "/api/config/apply?patch=draft",
+			map[string]string{"revision": patchCheckRevision(raw, data.PatchState())}, cookie, "")
+		return response.Code
+	}
+	if status := publish(); status != 409 || helper.applied {
+		t.Fatalf("publish changed an inactive gateway: %d", status)
+	}
+	if response := request(s, "POST", "/api/gateway/apply", nil, cookie, ""); response.Code != 200 {
+		t.Fatal(response.Body.String())
+	}
+	if status := publish(); status != 200 {
+		t.Fatalf("publish to active gateway: %d", status)
+	}
+	raw, err := os.ReadFile(core.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "extra-http") || !strings.Contains(string(raw), "lan-dns") ||
+		helper.applyCount != 1 || helper.rollbackCount != 0 {
+		t.Fatal("published patch changed the managed gateway topology")
+	}
+}
+
+func TestConfigPatchProtectsManagedNetwork(t *testing.T) {
+	s, _, _ := prepareGateway(t)
+	for _, tc := range []struct{ path, value, want string }{
+		{"/experimental/clash_api/external_controller", `"0.0.0.0:9091"`, "回环 IP"},
+		{"/inbounds/1/auto_route", "false", "TUN"},
+		{"/route/default_interface", `"eth2"`, "上游接口"},
+		{"/route/rules/2/action", `"route"`, "DNS 劫持"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			data := s.store.Snapshot()
+			data.ConfigPatch = &storage.ConfigPatch{Draft: `[{"op":"replace","path":"` + tc.path + `","value":` + tc.value + `}]`}
+			_, _, err := s.buildPatchDraft(data, false)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %s", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestConfigPatchProtectsDNSBypassProjection(t *testing.T) {
+	s, _, _ := prepareGateway(t)
+	data := s.store.Snapshot()
+	data.Settings.Gateway.AccessMode = "dns"
+	data.Settings.Gateway.StaticRouteConfirmed = true
+	data.Rules = []storage.Rule{{Name: "example", RuleType: "domain", Values: []string{"direct.example"}, Enabled: true, Outbound: "DIRECT"}}
+	base, err := s.buildData(data, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Route struct {
+			Rules []struct{ Domain []string }
+		}
+	}
+	if err := json.Unmarshal([]byte(base), &config); err != nil {
+		t.Fatal(err)
+	}
+	index := -1
+	for i, rule := range config.Route.Rules {
+		if len(rule.Domain) == 1 && rule.Domain[0] == "direct.example" {
+			index = i
+			break
+		}
+	}
+	if index == -1 || !strings.Contains(base, `"server": "dns_direct"`) {
+		t.Fatal("missing generated direct domain policy")
+	}
+	for _, tc := range []struct {
+		name, operation string
+		wantBlocked     bool
+	}{
+		{"traffic rule", fmt.Sprintf(`{"op":"replace","path":"/route/rules/%d","value":{"domain":["direct.example"],"action":"reject"}}`, index), true},
+		{"final outbound", `{"op":"replace","path":"/route/final","value":"REJECT"}`, true},
+		{"outbound classification", `{"op":"add","path":"/outbounds/0/detour","value":"REJECT"}`, true},
+		{"unreferenced outbound", `{"op":"add","path":"/outbounds/-","value":{"type":"direct","tag":"extra"}}`, false},
+		{"log level", `{"op":"replace","path":"/log/level","value":"debug"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data.ConfigPatch = &storage.ConfigPatch{Draft: "[" + tc.operation + "]"}
+			_, _, err := s.buildPatchDraft(data, false)
+			if tc.wantBlocked && (err == nil || !strings.Contains(err.Error(), "DNS 分流")) {
+				t.Fatalf("expected DNS routing guard, got %v", err)
+			}
+			if !tc.wantBlocked && err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

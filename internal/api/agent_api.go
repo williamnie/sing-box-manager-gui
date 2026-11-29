@@ -75,6 +75,9 @@ func (s *Server) setupAgentAdminRoutes(api *gin.RouterGroup) {
 func (s *Server) agentLocked(c *gin.Context) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if !s.configPatchWriteGate(c) {
+		return
+	}
 	c.Next()
 }
 

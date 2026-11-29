@@ -88,5 +88,6 @@ func cloneData(d *AppData) *AppData {
 		Rules:         clone(d.Rules),
 		RuleGroups:    clone(d.RuleGroups),
 		Settings:      clone(d.Settings),
+		ConfigPatch:   clone(d.ConfigPatch),
 	}
 }

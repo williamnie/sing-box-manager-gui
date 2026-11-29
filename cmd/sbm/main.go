@@ -143,6 +143,10 @@ func run() error {
 		return fmt.Errorf("认证初始化失败，管理服务未启动；请检查数据目录中的认证文件权限和格式")
 	}
 	server.SetAllowedNetworks(allowed)
+	// 先恢复未完成的补丁发布，再恢复开机与 Agent 变更。
+	if err := server.RecoverConfigPatchPublication(); err != nil {
+		return fmt.Errorf("恢复补丁发布失败: %w", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	server.RecoverStartup(ctx)

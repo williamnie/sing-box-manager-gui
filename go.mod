@@ -5,10 +5,12 @@ go 1.23.0
 toolchain go1.24.10
 
 require (
+	github.com/evanphx/json-patch/v5 v5.9.11
 	github.com/gin-contrib/cors v1.7.6
 	github.com/gin-gonic/gin v1.11.0
 	github.com/google/uuid v1.6.0
 	github.com/shirou/gopsutil/v3 v3.24.5
+	github.com/theory/jsonpath v0.13.1
 	golang.org/x/term v0.33.0
 	gopkg.in/yaml.v3 v3.0.1
 )

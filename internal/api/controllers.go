@@ -8,6 +8,7 @@ import (
 
 type processController interface {
 	ApplyConfig([]byte) error
+	RestoreConfig([]byte) error
 	CheckConfig([]byte) error
 	PrepareBoot(context.Context, []byte) (func() error, error)
 	StopForGatewayBoot(context.Context, []byte) error

@@ -75,7 +75,7 @@ func (b *ConfigBuilder) configureDNSBypass(c *SingBoxConfig) error {
 			continue
 		}
 		out, _ := r["outbound"].(string)
-		kind := b.dnsOutboundKind(c, out, map[string]bool{})
+		kind := DNSBypassOutboundKind(c.Outbounds, out)
 		// 目标改写必须让连接进入实例才能执行，即使出站是 DIRECT。
 		if r["override_address"] != nil || r["override_port"] != nil {
 			kind = "proxy"
@@ -92,7 +92,7 @@ func (b *ConfigBuilder) configureDNSBypass(c *SingBoxConfig) error {
 			rules = append(rules, dnsActions(match, kind, "dns_direct")...)
 		}
 	}
-	rules = append(rules, importedDNSActions(map[string]any{}, b.dnsOutboundKind(c, c.Route.Final, map[string]bool{}), imported)...)
+	rules = append(rules, importedDNSActions(map[string]any{}, DNSBypassOutboundKind(c.Outbounds, c.Route.Final), imported)...)
 	c.DNS.Raw = map[string]any{"servers": servers, "rules": rules, "final": "dns_direct", "disable_cache": true, "independent_cache": true}
 	if c.Experimental == nil {
 		c.Experimental = &ExperimentalConfig{}
@@ -250,9 +250,13 @@ func (b *ConfigBuilder) domainRuleSet(tag string) bool {
 	return false
 }
 
+// DNSBypassOutboundKind 返回 DNS 旁路为出站生成的直连、拒绝或 FakeIP 策略。
+func DNSBypassOutboundKind(outbounds []Outbound, tag string) string {
+	return dnsOutboundKind(outbounds, tag, make(map[string]bool))
+}
+
 // 混有代理和直连的动态选择组保守返回 FakeIP，连接时仍可选择 DIRECT。
-// 明确的直连预设在 buildRoute 中使用配置的出站，避免控制面板临时选择造成 DNS/路由不一致。
-func (b *ConfigBuilder) dnsOutboundKind(c *SingBoxConfig, tag string, visiting map[string]bool) string {
+func dnsOutboundKind(outbounds []Outbound, tag string, visiting map[string]bool) string {
 	if tag == "REJECT" {
 		return "reject"
 	}
@@ -261,7 +265,7 @@ func (b *ConfigBuilder) dnsOutboundKind(c *SingBoxConfig, tag string, visiting m
 	}
 	visiting[tag] = true
 	defer delete(visiting, tag)
-	for _, o := range c.Outbounds {
+	for _, o := range outbounds {
 		if o["tag"] != tag {
 			continue
 		}
@@ -272,9 +276,9 @@ func (b *ConfigBuilder) dnsOutboundKind(c *SingBoxConfig, tag string, visiting m
 			return "reject"
 		}
 		if refs := stringsFrom(o["outbounds"]); len(refs) > 0 {
-			kind := b.dnsOutboundKind(c, refs[0], visiting)
+			kind := dnsOutboundKind(outbounds, refs[0], visiting)
 			for _, ref := range refs[1:] {
-				if b.dnsOutboundKind(c, ref, visiting) != kind {
+				if dnsOutboundKind(outbounds, ref, visiting) != kind {
 					return "proxy"
 				}
 			}
