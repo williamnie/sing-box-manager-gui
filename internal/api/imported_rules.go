@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/xiaobei/singbox-manager/internal/builder"
 	"github.com/xiaobei/singbox-manager/internal/storage"
 )
 
@@ -220,7 +222,7 @@ func (s *Server) updateImportedRule(c *gin.Context) {
 		return
 	}
 	policy.Rules[index] = rule
-	candidate, err := s.buildData(data, true)
+	candidate, remaining, err := s.checkImportedRuleEdit(data, index)
 	if err != nil {
 		c.JSON(400, gin.H{"error": "规则无法生成有效配置：" + err.Error()})
 		return
@@ -258,6 +260,11 @@ func (s *Server) updateImportedRule(c *gin.Context) {
 		c.JSON(500, gin.H{"error": "保存导入规则失败"})
 		return
 	}
+	if len(remaining) > 0 {
+		c.Header("Cache-Control", "no-store")
+		c.JSON(200, gin.H{"application": "pending_repair", "checked": false, "warning": "本条规则已保存，运行配置保持原状。" + remaining.Error()})
+		return
+	}
 	application, warning := "saved", ""
 	if err := s.autoApplyConfig(); err != nil {
 		application, warning = "failed", "规则已保存，但自动应用失败，请在配置审阅中检查并应用："+err.Error()
@@ -266,6 +273,28 @@ func (s *Server) updateImportedRule(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(200, gin.H{"application": application, "warning": warning, "checked": checked})
+}
+
+// 只有原本缺失的出站在本行得到修复时，才允许保存中间草案。
+// 在独立副本中为其余坏行临时填入有效出站，保留所有匹配条件及内核校验。
+// 返回的配置仅用于校验，应用入口始终从真实草案重新生成。
+func (s *Server) checkImportedRuleEdit(data *storage.AppData, index int) (string, builder.MissingImportedOutbounds, error) {
+	raw, err := s.buildData(data, true)
+	var remaining builder.MissingImportedOutbounds
+	if !errors.As(err, &remaining) || remaining.HasRule(index) {
+		return raw, nil, err
+	}
+	var previous builder.MissingImportedOutbounds
+	_, beforeErr := s.buildData(s.store.Snapshot(), true)
+	if !errors.As(beforeErr, &previous) || !previous.HasRule(index) {
+		return "", nil, err
+	}
+	check := deepCopy(data)
+	for _, ref := range remaining {
+		check.Settings.ImportedPolicy.Rules[ref.Index]["outbound"] = "DIRECT"
+	}
+	raw, err = s.buildData(check, true)
+	return raw, remaining, err
 }
 
 // mergeImportedRule 把表单/Agent 的字段更新合并到导入规则副本，保留未编辑的扩展字段。

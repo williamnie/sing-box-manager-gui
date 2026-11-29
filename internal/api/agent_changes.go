@@ -654,7 +654,7 @@ func (s *Server) buildCandidate(base *storage.AppData, ops []agentOp) (*storage.
 			return nil, "", fmt.Errorf("规则 %s：%s", r.ID, err.Error())
 		}
 	}
-	raw, err := s.buildData(deepCopy(cand), false)
+	raw, err := s.buildDataForOps(base, deepCopy(cand), ops, false)
 	if err != nil {
 		return nil, "", fmt.Errorf("生成配置失败：%s", err.Error())
 	}

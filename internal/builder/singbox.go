@@ -153,6 +153,7 @@ type CacheFileConfig struct {
 type ConfigBuilder struct {
 	settings       *storage.Settings
 	nodes          []storage.Node
+	removedNodes   []storage.Node
 	filters        []storage.Filter
 	rules          []storage.Rule
 	ruleGroups     []storage.RuleGroup
@@ -173,6 +174,12 @@ func NewConfigBuilder(settings *storage.Settings, nodes []storage.Node, filters 
 		profile:    DefaultCompatProfile(),
 		platform:   runtime.GOOS,
 	}
+}
+
+// WithRemovedNodes 让显式删除操作在最终候选配置上检查仍在使用的节点。
+func (b *ConfigBuilder) WithRemovedNodes(nodes []storage.Node) *ConfigBuilder {
+	b.removedNodes = nodes
+	return b
 }
 
 // WithSingBoxVersion 根据 sing-box version 输出应用兼容配置。
@@ -223,6 +230,11 @@ func (b *ConfigBuilder) Build() (*SingBoxConfig, error) {
 	}
 	if b.dnsBypass() {
 		if err := b.configureDNSBypass(config); err != nil {
+			return nil, err
+		}
+	}
+	if len(b.removedNodes) != 0 {
+		if err := b.validateRemovedNodes(config); err != nil {
 			return nil, err
 		}
 	}

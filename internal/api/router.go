@@ -366,20 +366,7 @@ func (s *Server) updateSubscription(c *gin.Context) {
 }
 
 func (s *Server) deleteSubscription(c *gin.Context) {
-	id := c.Param("id")
-
-	if err := s.subService.Delete(id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-
-	// 自动应用配置
-	if err := s.autoApplyConfig(); err != nil {
-		c.JSON(http.StatusOK, gin.H{"warning": "删除成功，但自动应用配置失败: " + err.Error()})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"message": "删除成功"})
+	s.deleteNodeSource(c, "subscription")
 }
 
 func (s *Server) refreshSubscription(c *gin.Context) {
@@ -1453,20 +1440,7 @@ func (s *Server) updateManualNode(c *gin.Context) {
 }
 
 func (s *Server) deleteManualNode(c *gin.Context) {
-	id := c.Param("id")
-
-	if err := s.store.DeleteManualNode(id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-
-	// 自动应用配置
-	if err := s.autoApplyConfig(); err != nil {
-		c.JSON(http.StatusOK, gin.H{"warning": "删除成功，但自动应用配置失败: " + err.Error()})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"message": "删除成功"})
+	s.deleteNodeSource(c, "manual_node")
 }
 
 // ==================== 内核管理 API ====================

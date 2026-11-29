@@ -291,7 +291,7 @@ func (b *ConfigBuilder) validateOutbounds(c *SingBoxConfig) error {
 		}
 		for _, ref := range refs {
 			if err := visit(ref, path, strict); err != nil {
-				return err
+				return fmt.Errorf("出站 %s：%w", tag, err)
 			}
 		}
 		if def, _ := o["default"].(string); def != "" {
@@ -307,19 +307,24 @@ func (b *ConfigBuilder) validateOutbounds(c *SingBoxConfig) error {
 		}
 		return nil
 	}
-	for tag := range outs {
+	for _, o := range c.Outbounds {
+		tag := o["tag"].(string)
 		if err := visit(tag, map[string]bool{}, false); err != nil {
 			return err
 		}
 	}
 	if err := visit(c.Route.Final, map[string]bool{}, false); err != nil {
-		return err
+		return fmt.Errorf("漏网规则的默认出站：%w", err)
 	}
-	for _, r := range c.Route.Rules {
-		if out, _ := r["outbound"].(string); out != "" {
-			if err := visit(out, map[string]bool{}, false); err != nil {
-				return err
+	if p := b.settings.ImportedPolicy; p != nil {
+		var missing MissingImportedOutbounds
+		for i, r := range p.Rules {
+			if tag, _ := r["outbound"].(string); tag != "" && outs[tag] == nil {
+				missing = append(missing, missingImportedOutbound{i, tag, stringsFrom(r["rule_set"])})
 			}
+		}
+		if len(missing) > 0 {
+			return missing
 		}
 	}
 	if b.settings.DeploymentRole == "gateway" {
@@ -330,11 +335,24 @@ func (b *ConfigBuilder) validateOutbounds(c *SingBoxConfig) error {
 					tag = "Proxy"
 				}
 				if err := visit(tag, map[string]bool{}, true); err != nil {
-					return err
+					return fmt.Errorf("设备组 %s：%w", g.Name, err)
 				}
 			}
 		}
 	}
+	for _, r := range c.Route.Rules {
+		if out, _ := r["outbound"].(string); out != "" {
+			if err := visit(out, map[string]bool{}, false); err != nil {
+				for _, rule := range b.rules {
+					if rule.Enabled && rule.Outbound == out {
+						return fmt.Errorf("自定义规则 %s：%w", rule.Name, err)
+					}
+				}
+				return fmt.Errorf("路由规则：%w", err)
+			}
+		}
+	}
+
 	return nil
 }
 
