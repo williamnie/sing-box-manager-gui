@@ -521,6 +521,28 @@ func (s *JSONStore) GetDataDir() string {
 
 // Snapshot 返回独立快照，供一致的预览和迁移事务使用。
 func (s *JSONStore) Snapshot() *AppData { s.mu.RLock(); defer s.mu.RUnlock(); return cloneData(s.data) }
+
+func (s *JSONStore) GetConfigPatch() ConfigPatch {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.data.PatchState()
+}
+
+func (s *JSONStore) UpdateConfigPatch(patch ConfigPatch) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	previous := s.data.ConfigPatch
+	s.data.ConfigPatch = nil
+	if patch != (ConfigPatch{}) {
+		s.data.ConfigPatch = &patch
+	}
+	if err := s.saveInternal(); err != nil {
+		s.data.ConfigPatch = previous
+		return err
+	}
+	return nil
+}
+
 func (s *JSONStore) Replace(data *AppData) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -22,9 +22,10 @@ type fakeProcess struct {
 	checks    int
 }
 
-func (p *fakeProcess) ApplyConfig(b []byte) error { p.applies++; return os.WriteFile(p.path, b, 0600) }
-func (p *fakeProcess) CheckConfig([]byte) error   { p.checks++; return nil }
-func (*fakeProcess) Version() (string, error)     { return "sing-box version 1.14.1", nil }
+func (p *fakeProcess) ApplyConfig(b []byte) error   { p.applies++; return os.WriteFile(p.path, b, 0600) }
+func (p *fakeProcess) RestoreConfig(b []byte) error { return p.ApplyConfig(b) }
+func (p *fakeProcess) CheckConfig([]byte) error     { p.checks++; return nil }
+func (*fakeProcess) Version() (string, error)       { return "sing-box version 1.14.1", nil }
 func (p *fakeProcess) Start() error {
 	if p.failStart {
 		p.failStart = false

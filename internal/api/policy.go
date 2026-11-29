@@ -49,7 +49,7 @@ func (s *Server) rulesOverview(c *gin.Context) {
 	}
 	builder := s.dataBuilder(data, true)
 	result["outbound_redirects"] = builder.ProxyRedirects()
-	candidate, buildErr := builder.BuildJSON()
+	candidate, buildErr := buildPublishedConfig(builder, data)
 	if buildErr != nil {
 		result["draft_error"] = buildErr.Error()
 	} else {

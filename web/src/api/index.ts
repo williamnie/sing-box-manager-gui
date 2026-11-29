@@ -109,9 +109,11 @@ export const configApi = {
   restore: (hash: string) => api.post('/config/restore', { hash }),
   generate: () => api.post('/config/generate'),
   preview: () => api.get('/config/preview'),
-  apply: () => api.post('/config/apply'),
-  check: () => api.post('/config/check'),
-  diff: () => api.get('/config/diff', { params: { view: 'preview' } }),
+  apply: (revision: string) => api.post('/config/apply', { revision }, { params: { patch: 'draft' }, timeout: 120000 }),
+  check: () => api.post('/config/check', {}, { params: { patch: 'draft' } }),
+  diff: () => api.get('/config/diff', { params: { view: 'preview', patch: 'draft' } }),
+  getPatch: () => api.get('/config/patch'),
+  savePatch: (patch: string, revision: string) => api.put('/config/patch', { patch, revision }),
 };
 
 // 服务 API

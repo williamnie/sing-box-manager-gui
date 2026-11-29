@@ -137,6 +137,23 @@ func TestApplyRollsBackFailedStartupAndRestartsOldConfig(t *testing.T) {
 	}
 }
 
+func TestRestoreConfigKeepsPreviousVersion(t *testing.T) {
+	pm := newHelperManager(t)
+	original := []byte(`{"marker":"old"}`)
+	if err := pm.ApplyConfig([]byte(`{"marker":"candidate"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := pm.RestoreConfig(original); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{pm.configPath, pm.configPath + ".previous"} {
+		got, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(got, original) {
+			t.Fatalf("restore left candidate in %s: %s, %v", path, got, err)
+		}
+	}
+}
+
 func TestApplyStoppedIsAtomicPrivateAndDoesNotStart(t *testing.T) {
 	pm := newHelperManager(t)
 	candidate := []byte(`{"marker":"new","password":"very-secret"}`)

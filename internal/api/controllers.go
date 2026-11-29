@@ -7,6 +7,7 @@ import (
 
 type processController interface {
 	ApplyConfig([]byte) error
+	RestoreConfig([]byte) error
 	CheckConfig([]byte) error
 	Version() (string, error)
 	Start() error
