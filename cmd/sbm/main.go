@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/xiaobei/singbox-manager/internal/api"
 	"github.com/xiaobei/singbox-manager/internal/ctl"
@@ -150,6 +151,14 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if os.Getenv("SBM_BOOT_GATEWAY_RECOVERY") == "1" {
+		recoveryContext, cancel := context.WithTimeout(ctx, 90*time.Second)
+		err := server.RecoverBootGateway(recoveryContext)
+		cancel()
+		if err != nil {
+			logger.Printf("开机网关恢复失败，需在部署与设备中检查: %v", err)
+		}
+	}
 	server.StartScheduler()
 	defer server.StopScheduler()
 	scheme := "http"

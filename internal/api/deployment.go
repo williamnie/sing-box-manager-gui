@@ -213,49 +213,60 @@ func (s *Server) gatewayApply(c *gin.Context) {
 		c.JSON(200, gin.H{"message": "网关已经启用，策略已校验应用"})
 		return
 	}
+	code, err := s.applyGateway(c.Request.Context(), settings, nil, nil)
+	if err != nil {
+		c.JSON(code, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"message": "网关已启用；仍需用隔离客户端验证 TCP/UDP 和 IPv4/IPv6 路由覆盖"})
+}
+
+// applyGateway 在 operationMu 下建立本次启动的系统资源与配置恢复点。
+func (s *Server) applyGateway(ctx context.Context, settings *storage.Settings, candidate []byte, backup *gatewayBackup) (int, error) {
 	settings.Gateway = gateway.Normalize(settings.Gateway)
 	settings.Gateway.Enabled = true
-	candidate, err := s.buildSettings(settings, false)
-	if err == nil {
-		err = s.processManager.CheckConfig([]byte(candidate))
+	useSavedConfig := candidate != nil
+	if !useSavedConfig {
+		generated, err := s.buildSettings(settings, false)
+		if err != nil {
+			return 400, err
+		}
+		candidate = []byte(generated)
 	}
+	if err := s.processManager.CheckConfig(candidate); err != nil {
+		return 400, err
+	}
+	status, err := s.gateway.Status(ctx)
 	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
+		return 400, err
 	}
-	status, err := s.gateway.Status(c.Request.Context())
-	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
+	if status.Applied || status.Drift || status.RecoveryRequired {
+		return 409, fmt.Errorf("辅助服务存在活动或未完成事务，请先恢复")
 	}
-	if status.Applied || status.RecoveryRequired {
-		c.JSON(409, gin.H{"error": "辅助服务存在活动或未完成事务，请先恢复"})
-		return
+	if backup == nil {
+		previous, err := os.ReadFile(s.resolvePath(settings.ConfigPath))
+		if err != nil && !os.IsNotExist(err) {
+			return 500, fmt.Errorf("读取恢复配置失败")
+		}
+		backup = &gatewayBackup{Settings: s.store.GetSettings(), Config: previous, Running: s.processManager.IsRunning()}
 	}
-	previous, err := os.ReadFile(s.resolvePath(settings.ConfigPath))
-	if err != nil && !os.IsNotExist(err) {
-		c.JSON(500, gin.H{"error": "读取恢复配置失败"})
-		return
-	}
-	backup := gatewayBackup{Settings: s.store.GetSettings(), Config: previous, Running: s.processManager.IsRunning()}
 	data, _ := json.Marshal(backup)
 	if err = privateWrite(filepath.Join(s.store.GetDataDir(), "gateway-before.json"), data); err != nil {
-		c.JSON(500, gin.H{"error": "保存网关恢复点失败"})
-		return
+		return 500, fmt.Errorf("保存网关恢复点失败")
 	}
-	if _, err = s.gateway.Apply(c.Request.Context(), settings.DeploymentRole, settings.Gateway); err != nil {
+	if _, err = s.gateway.Apply(ctx, settings.DeploymentRole, settings.Gateway); err != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		observed, statusErr := s.gateway.Status(ctx)
 		if statusErr != nil || observed.Applied || observed.RecoveryRequired {
-			recovery := s.restoreGateway(ctx, backup)
-			c.JSON(500, gin.H{"error": fmt.Sprintf("辅助服务应用响应失败: %v；恢复结果: %v", err, recovery)})
-			return
+			recovery := s.restoreGateway(ctx, *backup)
+			return 500, fmt.Errorf("辅助服务应用响应失败: %v；恢复结果: %v", err, recovery)
 		}
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
+		return 400, err
 	}
-	err = s.processManager.ApplyConfig([]byte(candidate))
+	if !useSavedConfig {
+		err = s.processManager.ApplyConfig(candidate)
+	}
 	if err == nil && !s.processManager.IsRunning() {
 		err = s.processManager.Start()
 	}
@@ -269,11 +280,10 @@ func (s *Server) gatewayApply(c *gin.Context) {
 	if err != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		recovery := s.restoreGateway(ctx, backup)
-		c.JSON(500, gin.H{"error": fmt.Sprintf("网关应用失败: %v；恢复结果: %v", err, recovery)})
-		return
+		recovery := s.restoreGateway(ctx, *backup)
+		return 500, fmt.Errorf("网关应用失败: %v；恢复结果: %v", err, recovery)
 	}
-	c.JSON(200, gin.H{"message": "网关已启用；仍需用隔离客户端验证 TCP/UDP 和 IPv4/IPv6 路由覆盖"})
+	return 200, nil
 }
 
 // 失败补偿不使用可能已经取消的 HTTP context；恢复失败保留恢复点。
@@ -554,15 +564,20 @@ func (s *Server) requireGatewayState(settings *storage.Settings) error {
 		if !status.Applied || status.Drift || status.RecoveryRequired {
 			return fmt.Errorf("网关未应用、资源存在差异或需要恢复")
 		}
-		data, err := os.ReadFile(filepath.Join(s.store.GetDataDir(), "gateway-active.json"))
-		if err != nil {
-			return fmt.Errorf("缺少网关应用记录，请先检查并启用网关")
-		}
-		var applied gateway.Config
-		if json.Unmarshal(data, &applied) != nil || !reflect.DeepEqual(gateway.Normalize(applied), gateway.Normalize(settings.Gateway)) {
-			return fmt.Errorf("网关拓扑有变化，请通过网关应用流程处理")
-		}
+		return s.requireGatewayApplicationRecord(settings.Gateway)
 	}
 
+	return nil
+}
+
+func (s *Server) requireGatewayApplicationRecord(config gateway.Config) error {
+	data, err := os.ReadFile(filepath.Join(s.store.GetDataDir(), "gateway-active.json"))
+	if err != nil {
+		return fmt.Errorf("缺少网关应用记录，请先检查并启用网关")
+	}
+	var applied gateway.Config
+	if json.Unmarshal(data, &applied) != nil || !reflect.DeepEqual(gateway.Normalize(applied), gateway.Normalize(config)) {
+		return fmt.Errorf("网关拓扑有变化，请通过网关应用流程处理")
+	}
 	return nil
 }
