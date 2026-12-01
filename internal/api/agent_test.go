@@ -38,6 +38,7 @@ func (p *agentProcess) ApplyConfig(b []byte) error {
 	p.applies++
 	return os.WriteFile(p.path, b, 0600)
 }
+func (p *agentProcess) RestoreConfig(b []byte) error { return p.ApplyConfig(b) }
 func (p *agentProcess) CheckConfig([]byte) error {
 	if p.failCheck {
 		return errors.New("simulated kernel rejection: bad outbound")

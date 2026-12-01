@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@nextui-org/react';
+import { isAxiosError } from 'axios';
 import { Link } from 'react-router-dom';
 import { configApi, errorMessage, gatewayApi } from '../api';
 import { useStore } from '../store';
@@ -7,9 +8,11 @@ import ConfirmModal from '../components/ConfirmModal';
 import { toast } from '../components/Toast';
 import ConfigPreview from '../components/ConfigPreview';
 import type { ConfigPreviewInfo } from '../components/ConfigPreview';
+import ConfigPatchEditor from '../components/ConfigPatchEditor';
+import type { ConfigPatchChange, ConfigPatchState } from '../components/ConfigPatchEditor';
 
 interface ConfigVersion {name: string; hash: string; updated_at: string; bytes: number; preview: string; preview_info?: ConfigPreviewInfo}
-interface ConfigDiff { current: string; candidate: string; changed: boolean; current_info?: ConfigPreviewInfo; candidate_info?: ConfigPreviewInfo }
+interface ConfigDiff { current: string; candidate: string; changed: boolean; current_info?: ConfigPreviewInfo; candidate_info?: ConfigPreviewInfo; patch_changes?: ConfigPatchChange[] | null; patch_revision?: string }
 
 export default function Configuration() {
   const [versions, setVersions] = useState<ConfigVersion[]>([]);
@@ -17,35 +20,102 @@ export default function Configuration() {
   const [diff, setDiff] = useState<ConfigDiff | null>(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const [checkResult, setCheckResult] = useState<unknown>(null);
-  const [checked, setChecked] = useState(false);
+  const [patchError, setPatchError] = useState('');
+  const [checkResult, setCheckResult] = useState('');
+  const [checkedRevision, setCheckedRevision] = useState('');
+  const [patch, setPatch] = useState<ConfigPatchState | null>(null);
+  const [patchInput, setPatchInput] = useState<{ text: string; revision: string } | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [platform, setPlatform] = useState('未知');
+  const [gatewayEnabled, setGatewayEnabled] = useState(false);
   const settings = useStore((state) => state.settings);
   const refreshStatus = useStore((state) => state.fetchServiceStatus);
+  const patchDraft = patch?.draft || '[]';
+  const patchText = patchInput?.text ?? patchDraft;
+  const patchDirty = patchText !== patchDraft;
+  const patchConflict = patchDirty && patchInput?.revision !== patch?.revision;
+  const patchPending = patch?.pending ?? false;
+  const patchPreview = diff?.patch_revision && diff.patch_revision === patch?.revision ? diff : null;
+  const gateway = settings?.deployment_role === 'gateway';
+  const canApplyHere = !gateway || (gatewayEnabled && patchPending);
 
   const refresh = useCallback(async () => {
-    setBusy('preview'); setError(''); setChecked(false); setCheckResult(null);
-    try {
-      const [response, deployment, history] = await Promise.all([configApi.diff(), gatewayApi.status(), configApi.versions()]);
-      setVersions(history.data.data);
-      setDiff(response.data.data); setPlatform(deployment.data.data.platform);
+    setBusy('preview'); setError(''); setPatchError(''); setCheckedRevision(''); setCheckResult('');
+    const [preview, deployment, history, patchState] = await Promise.allSettled([
+      configApi.diff(), gatewayApi.status(), configApi.versions(), configApi.getPatch(),
+    ]);
+    const candidate: ConfigDiff | null = preview.status === 'fulfilled' ? preview.value.data.data : null;
+    const savedPatch: ConfigPatchState | null = patchState.status === 'fulfilled' ? patchState.value.data.data : null;
+    const previewStale = candidate && savedPatch && candidate.patch_revision !== savedPatch.revision;
+    setDiff(previewStale ? null : candidate);
+    if (previewStale) setPatchError('补丁草案在预览期间已变化，请重新拉取对比');
+    if (preview.status === 'rejected') setPatchError(errorMessage(preview.reason, '候选配置预览失败'));
+    if (deployment.status === 'fulfilled') {
+      setPlatform(deployment.value.data.data.platform);
+      setGatewayEnabled(deployment.value.data.data.enabled);
     }
-    catch (cause) { setError(errorMessage(cause, '配置预览失败')); }
-    finally { setBusy(''); }
+    if (history.status === 'fulfilled') setVersions(history.value.data.data);
+    if (savedPatch) setPatch(savedPatch);
+    const failed = [patchState, deployment, history].find((result) => result.status === 'rejected');
+    if (failed?.status === 'rejected') setError(errorMessage(failed.reason, '配置预览失败'));
+    setBusy('');
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
 
-  const check = async () => {
-    setBusy('check'); setError(''); setChecked(false);
-    try { const response = await configApi.check(); setCheckResult(response.data.data || response.data.message || '候选配置校验通过'); setChecked(true); }
-    catch (cause) { setError(errorMessage(cause, '候选配置校验失败')); }
-    finally { setBusy(''); }
+  const editPatch = (value: string | null) => {
+    if (!patch) return;
+    setPatchInput((current) => value === null || value === patchDraft
+      ? null
+      : { text: value, revision: current?.revision ?? patch.revision });
+    setCheckedRevision('');
+    setCheckResult('');
+    if (value !== null) setPatchError('');
   };
+
+  const savePatch = async (draft: string) => {
+    if (!patchInput || patchConflict) return;
+    setBusy('patch'); setPatchError('');
+    try {
+      const response = await configApi.savePatch(draft, patchInput.revision);
+      setPatch(response.data.data);
+      setPatchInput(null);
+      await refresh();
+    } catch (cause) {
+      if (isAxiosError(cause) && cause.response?.status === 409) await refresh();
+      setPatchError(errorMessage(cause, '保存补丁草案失败'));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const check = async () => {
+    setBusy('check'); setError(''); setCheckedRevision(''); setCheckResult('');
+    try {
+      const { data } = await configApi.check();
+      if (data.data.hash !== diff?.candidate_info?.hash || data.data.patch_revision !== diff?.patch_revision || data.data.patch_revision !== patch?.revision) {
+        setError('候选配置已变化，请重新拉取对比后再校验');
+        return false;
+      }
+      setCheckResult(data.message);
+      setCheckedRevision(data.data.revision);
+      return true;
+    } catch (cause) {
+      setError(errorMessage(cause, '候选配置校验失败'));
+      return false;
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const reviewForApply = async () => {
+    if (patchPending && !(await check())) return;
+    setConfirm(true);
+  };
+
   const apply = async () => {
     setBusy('apply'); setError('');
-    try { await configApi.apply(); toast.success('配置已校验并应用；运行中的实例已通过健康检查'); await refreshStatus(); await refresh(); }
-    catch (cause) { setError(errorMessage(cause, '应用失败，请查看恢复结果')); }
+    try { await configApi.apply(checkedRevision); toast.success('配置已校验并应用；运行中的实例已通过健康检查'); await refreshStatus(); await refresh(); }
+    catch (cause) { setCheckedRevision(''); setCheckResult(''); setError(errorMessage(cause, '应用失败，请查看恢复结果')); }
     finally { setBusy(''); setConfirm(false); }
   };
 
@@ -94,9 +164,29 @@ export default function Configuration() {
         比较已加载应用的原生 JSON 配置与根据当前设置实时编译的候选配置。敏感凭据已在服务端脱敏；大配置仅展示开头片段，可下载完整脱敏内容供审阅。
       </p>
 
-      {error ? (
+      {patch && (
+        <ConfigPatchEditor
+          state={patch}
+          value={patchText}
+          dirty={patchDirty}
+          conflict={patchConflict}
+          busy={busy}
+          error={patchError}
+          changes={patchPreview?.patch_changes ?? []}
+          onChange={editPatch}
+          onReset={() => {
+            editPatch(null);
+            if (!patchPreview) void refresh();
+            else setPatchError('');
+          }}
+          onKeepEdits={() => setPatchInput({ text: patchText, revision: patch.revision })}
+          onSave={savePatch}
+        />
+      )}
+
+      {(error || (!patch && patchError)) ? (
         <div role="alert" className="p-3.5 rounded-[3px] bg-rose-500/10 border border-rose-500/30 text-rose-400 font-mono text-xs whitespace-pre-wrap">
-          [ERROR] {error}
+          [ERROR] {error || patchError}
         </div>
       ) : null}
 
@@ -111,24 +201,27 @@ export default function Configuration() {
         >
           重新拉取对比
         </Button>
-        <Button
-          size="sm"
-          className="rounded-[3px] font-mono text-xs border border-cyan-500/30 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20"
-          isDisabled={!!busy || !diff}
-          isLoading={busy === 'check'}
-          onPress={check}
-        >
-          校验候选配置语法
-        </Button>
+        {!patchPending && (
+          <Button
+            size="sm"
+            className="rounded-[3px] font-mono text-xs border border-cyan-500/30 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20"
+            isDisabled={!!busy || !patchPreview || patchDirty}
+            isLoading={busy === 'check'}
+            onPress={check}
+          >
+            校验候选配置语法
+          </Button>
+        )}
         <Button
           size="sm"
           className="rounded-[3px] font-mono text-xs bg-[#ff5722] hover:bg-[#ff6e40] text-black font-semibold uppercase tracking-wider shadow-geek-glow"
-          isDisabled={!!busy || !checked || settings?.deployment_role === 'gateway'}
-          onPress={() => setConfirm(true)}
+          isDisabled={!!busy || patchDirty || !canApplyHere || (patchPending ? !patchPreview : !checkedRevision)}
+          isLoading={patchPending && busy === 'check'}
+          onPress={reviewForApply}
         >
-          立即原子应用配置
+          {patchPending ? '校验并发布补丁' : '立即原子应用配置'}
         </Button>
-        {settings?.deployment_role === 'gateway' && (
+        {gateway && !canApplyHere && (
           <Link to="/gateway" className="text-xs font-mono text-[#ff5722] hover:underline self-center ml-2">
             网关模式请在「部署与设备」中安全应用 &rarr;
           </Link>
@@ -156,7 +249,7 @@ export default function Configuration() {
                   </span>
                 </div>
                 <div className="p-4 bg-[#050608]">
-                  <ConfigPreview content={item.content} info={item.info} source={item.source} />
+                  <ConfigPreview content={item.content} info={item.info} source={item.source} patchDraft={item.source === 'candidate'} />
                 </div>
               </div>
             ))}
@@ -172,7 +265,7 @@ export default function Configuration() {
             <span className="text-[10px]">OK</span>
           </div>
           <pre className="p-4 text-[11px] text-zinc-300 whitespace-pre-wrap break-all">
-            {typeof checkResult === 'string' ? checkResult : JSON.stringify(checkResult, null, 2)}
+            {checkResult}
           </pre>
         </div>
       )}
@@ -229,14 +322,15 @@ export default function Configuration() {
 
       <ConfirmModal
         isOpen={confirm}
-        title="应用并激活候选配置"
+        title={patchPending ? '发布补丁并应用配置' : '应用并激活候选配置'}
         busy={busy === 'apply'}
         onClose={() => setConfirm(false)}
         onConfirm={apply}
-        confirmLabel="原子应用并重启"
+        confirmLabel={patchPending ? '确认发布' : '原子应用并重启'}
       >
         <p className="font-mono text-xs text-zinc-300 leading-relaxed">
-          服务端会重新生成并校验候选配置，备份当前配置，再原子切换并检查核心进程健康状态。正在活跃的长连接可能会短暂重置。
+          服务端会重新生成并校验候选配置，备份当前配置，再原子切换并检查内核健康状态。正在活跃的长连接可能会短暂重置。
+          {patchPending && ' 补丁草案会随本次配置发布，并用于后续自动应用。'}
         </p>
       </ConfirmModal>
     </div>

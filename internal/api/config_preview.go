@@ -47,7 +47,12 @@ func (s *Server) downloadConfig(c *gin.Context) {
 	switch source {
 	case "candidate":
 		var candidate string
-		candidate, err = s.buildSettings(s.store.GetSettings(), true)
+		data := s.store.Snapshot()
+		if c.Query("patch") == "draft" {
+			candidate, _, err = s.buildPatchDraft(data, true)
+		} else {
+			candidate, err = s.buildData(data, true)
+		}
 		raw = []byte(candidate)
 	case "current", "previous":
 		path := s.resolvePath(s.store.GetSettings().ConfigPath)

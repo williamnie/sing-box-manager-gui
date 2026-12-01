@@ -73,11 +73,9 @@ func (s *Server) restorePreviousConfig(c *gin.Context) {
 	if settings.DeploymentRole == "gateway" {
 		oldRoute, _ := old["route"].(map[string]any)
 		expectedRoute, _ := expected["route"].(map[string]any)
-		for _, key := range []string{"default_interface", "auto_detect_interface", "default_mark", "default_network_strategy"} {
-			if !reflect.DeepEqual(oldRoute[key], expectedRoute[key]) {
-				c.JSON(409, gin.H{"error": "旧版本的上游路由与当前网关不同，请使用部署恢复流程"})
-				return
-			}
+		if !sameGatewayUpstream(oldRoute, expectedRoute) {
+			c.JSON(409, gin.H{"error": "旧版本的上游路由与当前网关不同，请使用部署恢复流程"})
+			return
 		}
 		if !reflect.DeepEqual(bypassMatches(oldRoute), bypassMatches(expectedRoute)) {
 			c.JSON(409, gin.H{"error": "旧版本绕过来源与网关防火墙不同，请使用部署恢复流程"})

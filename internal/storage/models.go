@@ -190,6 +190,11 @@ func DefaultSettings() *Settings {
 	}
 }
 
+type ConfigPatch struct {
+	Draft     string `json:"draft,omitempty"`
+	Published string `json:"published,omitempty"`
+}
+
 // AppData 应用数据
 type AppData struct {
 	SchemaVersion int            `json:"schema_version"`
@@ -199,6 +204,14 @@ type AppData struct {
 	Rules         []Rule         `json:"rules"`
 	RuleGroups    []RuleGroup    `json:"rule_groups"`
 	Settings      *Settings      `json:"settings"`
+	ConfigPatch   *ConfigPatch   `json:"config_patch,omitempty"`
+}
+
+func (d *AppData) PatchState() ConfigPatch {
+	if d.ConfigPatch != nil {
+		return *d.ConfigPatch
+	}
+	return ConfigPatch{}
 }
 
 // DefaultRuleGroups 默认规则组

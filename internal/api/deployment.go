@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/xiaobei/singbox-manager/internal/builder"
+	"github.com/xiaobei/singbox-manager/internal/configpatch"
 	"github.com/xiaobei/singbox-manager/internal/gateway"
 	"github.com/xiaobei/singbox-manager/internal/logger"
 	"github.com/xiaobei/singbox-manager/internal/storage"
@@ -29,6 +30,8 @@ func (s *Server) setupDeploymentRoutes(r *gin.RouterGroup) {
 	r.POST("/gateway/rollback", s.gatewayRollback)
 	r.POST("/gateway/restart-manager", s.restartGatewayManager)
 	r.POST("/config/check", s.checkConfig)
+	r.GET("/config/patch", s.getConfigPatch)
+	r.PUT("/config/patch", s.saveConfigPatch)
 	r.GET("/config/diff", s.configDiff)
 	r.GET("/config/versions", s.configVersions)
 	r.GET("/config/download", s.downloadConfig)
@@ -53,7 +56,12 @@ func (s *Server) buildSettings(settings *storage.Settings, preview bool) (string
 }
 
 func (s *Server) buildData(data *storage.AppData, preview bool) (string, error) {
-	return s.dataBuilder(data, preview).BuildJSON()
+	return buildPublishedConfig(s.dataBuilder(data, preview), data)
+}
+
+func buildPublishedConfig(b *builder.ConfigBuilder, data *storage.AppData) (string, error) {
+	raw, _, err := renderConfig(b, data.Settings, data.PatchState().Published)
+	return raw, err
 }
 
 func (s *Server) dataBuilder(data *storage.AppData, preview bool) *builder.ConfigBuilder {
@@ -84,11 +92,11 @@ func (s *Server) dataBuilder(data *storage.AppData, preview bool) *builder.Confi
 	return b
 }
 func (s *Server) applyManagedConfig() error {
-	settings := s.store.GetSettings()
-	if err := s.requireGatewayState(settings); err != nil {
+	data := s.store.Snapshot()
+	if err := s.requireGatewayState(data.Settings); err != nil {
 		return err
 	}
-	candidate, err := s.buildSettings(settings, false)
+	candidate, err := s.buildData(data, false)
 	if err != nil {
 		return err
 	}
@@ -444,7 +452,15 @@ func devicePolicySummary(settings *storage.Settings) []gin.H {
 	return devices
 }
 func (s *Server) checkConfig(c *gin.Context) {
-	candidate, err := s.buildConfig()
+	data := s.store.Snapshot()
+	reviewPatch := c.Query("patch") == "draft"
+	var candidate string
+	var err error
+	if reviewPatch {
+		candidate, _, err = s.buildPatchDraft(data, false)
+	} else {
+		candidate, err = s.buildData(data, false)
+	}
 	if err == nil {
 		err = s.processManager.CheckConfig([]byte(candidate))
 	}
@@ -452,15 +468,32 @@ func (s *Server) checkConfig(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(200, gin.H{"message": "候选配置校验通过，运行配置未修改"})
+	response := gin.H{"message": "候选配置校验通过，运行配置未修改"}
+	if reviewPatch {
+		patch := data.PatchState()
+		response["data"] = gin.H{
+			"hash": configHash([]byte(candidate)), "revision": patchCheckRevision(candidate, patch),
+			"patch_revision": patchRevision(patch),
+		}
+	}
+	c.JSON(200, response)
 }
 func (s *Server) configDiff(c *gin.Context) {
-	candidate, err := s.buildSettings(s.store.GetSettings(), true)
+	snapshot := s.store.Snapshot()
+	var candidate string
+	var changes []configpatch.Change
+	var err error
+	reviewPatch := c.Query("patch") == "draft"
+	if reviewPatch {
+		candidate, changes, err = s.buildPatchDraft(snapshot, true)
+	} else {
+		candidate, err = s.buildData(snapshot, true)
+	}
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	current, readErr := os.ReadFile(s.resolvePath(s.store.GetSettings().ConfigPath))
+	current, readErr := os.ReadFile(s.resolvePath(snapshot.Settings.ConfigPath))
 	if readErr != nil && !os.IsNotExist(readErr) {
 		c.JSON(500, gin.H{"error": "读取当前配置失败"})
 		return
@@ -472,6 +505,10 @@ func (s *Server) configDiff(c *gin.Context) {
 		candidateText = redactJSON(candidate)
 	}
 	data := gin.H{"current": currentText, "candidate": candidateText, "changed": changed}
+	if reviewPatch {
+		data["patch_changes"] = changes
+		data["patch_revision"] = patchRevision(snapshot.PatchState())
+	}
 	// 保留默认完整响应供既有客户端使用；审阅页显式选择有界预览。
 	if c.Query("view") == "preview" {
 		data["current"], data["current_info"] = configPreview(currentText, current)

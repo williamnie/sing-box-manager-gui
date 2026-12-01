@@ -485,6 +485,15 @@ func (pm *ProcessManager) checkCandidate(binary string, raw []byte) error {
 
 // ApplyConfig 是手动和自动应用的唯一事务入口。停止状态只验证和落盘，不隐式启动。
 func (pm *ProcessManager) ApplyConfig(raw []byte) error {
+	return pm.applyConfig(raw, true)
+}
+
+// RestoreConfig 恢复发布前的配置，保留发布时写入的上一版本。
+func (pm *ProcessManager) RestoreConfig(raw []byte) error {
+	return pm.applyConfig(raw, false)
+}
+
+func (pm *ProcessManager) applyConfig(raw []byte, backup bool) error {
 	pm.opMu.Lock()
 	defer pm.opMu.Unlock()
 	if pm.running() && !pm.expected(pm.currentIdentity()) {
@@ -498,7 +507,7 @@ func (pm *ProcessManager) ApplyConfig(raw []byte) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if existed {
+	if existed && backup {
 		if err := atomicWrite(pm.configPath+".previous", old, 0600); err != nil {
 			return fmt.Errorf("备份配置失败: %w", err)
 		}

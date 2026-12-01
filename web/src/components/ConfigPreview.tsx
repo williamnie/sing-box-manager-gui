@@ -9,9 +9,10 @@ interface Props {
   content: string;
   info?: ConfigPreviewInfo;
   source: 'current' | 'candidate' | 'previous';
+  patchDraft?: boolean;
 }
 
-export default function ConfigPreview({ content, info, source }: Props) {
+export default function ConfigPreview({ content, info, source, patchDraft }: Props) {
   // 即便前端资源与旧服务端短暂混用，也不将完整大文本挂载到 DOM。
   const preview = content.slice(0, 16 * 1024).split('\n').slice(0, 200).join('\n');
   const truncated = info?.truncated || preview.length < content.length;
@@ -22,7 +23,7 @@ export default function ConfigPreview({ content, info, source }: Props) {
         {info && info.bytes > 0 && (
           <a
             className="text-[#ff5722] hover:underline"
-            href={`/api/config/download?source=${source}&hash=${encodeURIComponent(info.hash)}`}
+            href={`/api/config/download?source=${source}&hash=${encodeURIComponent(info.hash)}${patchDraft ? '&patch=draft' : ''}`}
             target="_blank"
             rel="noopener noreferrer"
             download
