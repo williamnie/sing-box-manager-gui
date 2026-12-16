@@ -67,6 +67,10 @@ func Handler(m *Manager) http.Handler {
 			var v Status
 			v, e = m.Apply(ctx, req.Role, req.Config)
 			result.Status = &v
+		case "/resume-dns":
+			var v Status
+			v, e = m.ResumeDNS(ctx, req.Config)
+			result.Status = &v
 		case "/restart-manager":
 			var v Status
 			v, e = m.RestartManager(ctx)
@@ -228,4 +232,12 @@ func (c *Client) RestartManager(ctx context.Context) (Status, error) {
 		return *r.Status, e
 	}
 	return Status{}, e
+}
+
+func (c *Client) ResumeDNS(ctx context.Context, config Config) (Status, error) {
+	r, err := c.call(ctx, "/resume-dns", "gateway", config)
+	if r.Status != nil {
+		return *r.Status, err
+	}
+	return Status{}, err
 }

@@ -552,17 +552,30 @@ func (s *Server) requireGatewayState(settings *storage.Settings) error {
 			return fmt.Errorf("辅助服务实际应用的网关拓扑与当前设置不一致，请恢复后重新检查")
 		}
 		if !status.Applied || status.Drift || status.RecoveryRequired {
-			return fmt.Errorf("网关未应用、资源存在差异或需要恢复")
+			return gatewayFailure(status, fmt.Errorf("网关未应用、资源存在差异或需要恢复"))
 		}
-		data, err := os.ReadFile(filepath.Join(s.store.GetDataDir(), "gateway-active.json"))
-		if err != nil {
-			return fmt.Errorf("缺少网关应用记录，请先检查并启用网关")
-		}
-		var applied gateway.Config
-		if json.Unmarshal(data, &applied) != nil || !reflect.DeepEqual(gateway.Normalize(applied), gateway.Normalize(settings.Gateway)) {
-			return fmt.Errorf("网关拓扑有变化，请通过网关应用流程处理")
+		return s.checkGatewayRecord(settings)
+	}
+	return nil
+}
+
+func (s *Server) checkGatewayRecord(settings *storage.Settings) error {
+	data, err := os.ReadFile(filepath.Join(s.store.GetDataDir(), "gateway-active.json"))
+	if err != nil {
+		return fmt.Errorf("缺少网关应用记录，请先检查并启用网关")
+	}
+	var applied gateway.Config
+	if json.Unmarshal(data, &applied) != nil || !reflect.DeepEqual(gateway.Normalize(applied), gateway.Normalize(settings.Gateway)) {
+		return fmt.Errorf("网关拓扑有变化，请通过网关应用流程处理")
+	}
+	return nil
+}
+
+func gatewayFailure(status gateway.Status, err error) error {
+	for _, f := range status.Findings {
+		if f.Severity == "error" {
+			return fmt.Errorf("%w：%s", err, f.Message)
 		}
 	}
-
-	return nil
+	return err
 }

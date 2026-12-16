@@ -41,6 +41,9 @@ func (p *fakeProcess) GetPID() int            { return 0 }
 func (p *fakeProcess) SetConfigPath(s string) { p.path = s }
 
 type fakeGateway struct {
+	rebooted                  bool
+	waitNetwork               bool
+	resumes                   int
 	restoreUpdateFirst        bool
 	statusCalls               atomic.Int32
 	ipv6                      *gateway.IPv6Status
@@ -74,7 +77,7 @@ func (g *fakeGateway) Apply(_ context.Context, _ string, c gateway.Config) (gate
 }
 func (g *fakeGateway) Status(context.Context) (gateway.Status, error) {
 	g.statusCalls.Add(1)
-	return gateway.Status{Applied: g.applied, ConfigDigest: g.digest, IPv6: g.ipv6}, nil
+	return gateway.Status{Applied: g.applied, Rebooted: g.rebooted, RecoveryRequired: g.rebooted, ConfigDigest: g.digest, IPv6: g.ipv6}, nil
 }
 func (g *fakeGateway) Rollback(ctx context.Context) (gateway.Status, error) {
 	g.rollbackCount++
@@ -276,4 +279,18 @@ func TestGatewayRecoverySurvivesCanceledRequest(t *testing.T) {
 	if w.Code != 500 || g.rollbackCount != 1 || g.rollbackCanceled {
 		t.Fatal("recovery used canceled request context", w.Body.String())
 	}
+}
+
+func (g *fakeGateway) ResumeDNS(ctx context.Context, c gateway.Config) (gateway.Status, error) {
+	g.resumes++
+	if g.waitNetwork {
+		g.waitNetwork = false
+		return gateway.Status{Rebooted: true, RecoveryRequired: true, Findings: []gateway.Finding{{Severity: "error", Code: "lan_address"}}}, errors.New("network unavailable")
+	}
+	g.rebooted = false
+	_, err := g.Apply(ctx, "gateway", c)
+	if err != nil {
+		return gateway.Status{}, err
+	}
+	return g.Status(ctx)
 }

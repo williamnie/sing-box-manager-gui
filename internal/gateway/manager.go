@@ -161,6 +161,14 @@ func (m *Manager) capture(ctx context.Context, p Plan) (snapshot, error) {
 	return s, nil
 }
 func (m *Manager) check(ctx context.Context, role string, c Config) (CheckResult, error) {
+	s, err := m.load()
+	if err != nil {
+		return CheckResult{}, err
+	}
+	return m.checkState(ctx, role, c, s)
+}
+
+func (m *Manager) checkState(ctx context.Context, role string, c Config, s state) (CheckResult, error) {
 	p, e := Preview(role, c)
 	if e != nil {
 		return CheckResult{}, e
@@ -178,10 +186,6 @@ func (m *Manager) check(ctx context.Context, role string, c Config) (CheckResult
 	}
 	if e = m.Policy.authorize(role, p.Config); e != nil {
 		add("error", "permission", e.Error())
-	}
-	s, e := m.load()
-	if e != nil {
-		return r, e
 	}
 	_, _, bootFinding := m.bootBoundary(s)
 	if bootFinding != nil {
@@ -312,6 +316,9 @@ func (m *Manager) applyPlan(ctx context.Context, s state, plan Plan) (Status, er
 	before, e := m.capture(ctx, plan)
 	if e != nil {
 		return Status{}, e
+	}
+	if s.Active == nil && (before.NFT != "" || before.DNSRouting != (dnsRouting{}) || before.DHCPActive) {
+		return Status{Drift: true}, fmt.Errorf("检查后出现未归属的网关资源，拒绝接管")
 	}
 	// 更新计划时也保留旧计划涉及的键，用于安全恢复及 drift 检查。
 	if s.Active != nil {

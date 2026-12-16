@@ -18,6 +18,7 @@ type processController interface {
 	SetConfigPath(string)
 }
 type gatewayController interface {
+	ResumeDNS(context.Context, gateway.Config) (gateway.Status, error)
 	Check(context.Context, string, gateway.Config) (gateway.CheckResult, error)
 	Apply(context.Context, string, gateway.Config) (gateway.Status, error)
 	Status(context.Context) (gateway.Status, error)

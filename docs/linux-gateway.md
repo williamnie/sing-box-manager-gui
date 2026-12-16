@@ -81,11 +81,11 @@ sudo systemctl enable --now sbm-gateway.service singbox-manager.service
 
 可选 DHCP 由专用 `sbm-gateway-dhcp.service` 提供，`port=0` 禁止其 DNS 服务，DNS 仍由 sing-box LAN DNS 入站处理。保留地址可带设备/组 tag，单设备可指定原主路由作为绕过网关，DNS 固定指向管理器 LAN 地址并由来源策略分流。不生成 `dhcp-authoritative`、不主动接管其他租约。端口检查只能发现本机冲突；开启前必须确认同一广播域中不存在其他发放相同地址段的 DHCP 服务器。DHCPv6/RA 不自动发布；IPv6 路由按现有拓扑单独验收。
 
-状态文件同时记录 Linux `/proc/sys/kernel/random/boot_id`。主机重启后，旧运行态快照不能作为本次启动的恢复依据；状态会显示 `rebooted=true`、`recovery_required=true`，并阻止自动应用和日常重启操作。旧版本缺少 boot ID 的状态也须先恢复，不能假定属于本次启动。
+状态文件同时记录 Linux `/proc/sys/kernel/random/boot_id`。主机重启后，旧运行态快照不能作为本次启动的恢复依据；状态会显示 `rebooted=true`、`recovery_required=true`，并阻止常规应用和日常重启操作。旧版本缺少 boot ID 的状态也须先恢复，不能假定属于本次启动。
 
 重启后的显式“恢复”只在自有 nftables 表、sing-box/TProxy 接管规则、冲突监听、专用 DHCP 服务与旧策略路由均不存在时，先把旧状态持久化归档到 `state-previous-boot-*.json`，再清除 active/pending 记录；它不回写旧启动的 sysctl、nftables 或服务状态。完成恢复后，重新检查并显式应用以获得本次启动的 baseline。若系统启动脚本重建了旧接管资源，必须先核对和安全停止这些资源，不能盲目删除。同一次启动中的外部漂移仍按原规则拒绝覆盖，不能借重启恢复流程绕过。
 
-因此系统管理服务可以随主机启动，网关接管不会仅凭上次启动的状态自动重放；重启后必须经过管理器恢复、检查和显式应用。
+完整网关接管仍须手动恢复、检查和显式应用。已启用的 [DNS 旁路](dns-bypass.md#主机断电或重启) 支持开机自动恢复。辅助服务的 `/resume-dns` 只接受上一启动已提交且拓扑摘要一致的 DNS 旁路，重新执行授权、系统检查和归档冲突检查。存在未完成事务或无法确认启动身份时拒绝自动接管。
 
 恢复撤回 helper 自有资源到第一次应用前的快照，并停止由它启动的 DHCP。恢复不删除其他表、不清理其他进程、不猜测原主路由设置。切换回单机前，应先把验证终端的网关/DNS 恢复到原路由器，再执行管理界面恢复并停止旧网关 core，最后保存单机角色。恢复中断后再次恢复会读取持久化事务继续。若进程在 nftables 事务已提交而指纹尚未写盘的极小窗口崩溃，工具会保留 `recovery_required` 并拒绝猜测删除；管理员须核对 `inet sbm_gateway` 与状态文件，不能清空整个规则集。
 

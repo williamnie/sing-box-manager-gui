@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -244,5 +246,75 @@ func TestApplyIdleStateAfterRebootUsesCurrentBoot(t *testing.T) {
 				t.Fatal("fresh application cannot be restored", err)
 			}
 		})
+	}
+}
+
+func TestResumeDNSAfterPowerLoss(t *testing.T) {
+	ctx := context.Background()
+	m, r, c := dnsFixture(t)
+	c.CaptureRoutedTraffic = true
+	m.Policy.AllowRoutedTraffic = true
+	if _, err := m.Apply(ctx, "gateway", c); err != nil {
+		t.Fatal(err)
+	}
+	r.nft, r.dnsRoutes, r.dnsRules = "", "", ""
+	r.sysctls["net/ipv4/conf/eth0/rp_filter"] = "1"
+	m.ReadBootID = func() (string, error) { return "power-restored", nil }
+	mutations := r.mutations
+	assertRejected := func(config Config) {
+		t.Helper()
+		if _, err := m.ResumeDNS(ctx, config); err == nil || mutations != r.mutations {
+			t.Fatal("unsafe resume")
+		}
+		st, err := m.load()
+		if err != nil || st.Active == nil || st.BootID != "test-boot-one" {
+			t.Fatal("lost previous state", err)
+		}
+	}
+	changed := c
+	changed.CaptureRoutedTraffic = false
+	assertRejected(changed)
+	m.Policy.AllowRoutedTraffic = false
+	assertRejected(c)
+	m.Policy.AllowRoutedTraffic = true
+	r.nft = "foreign table"
+	assertRejected(c)
+	r.nft = ""
+	addresses := r.addresses
+	r.addresses = "[]"
+	assertRejected(c)
+	r.addresses = addresses
+	previous, _ := m.load()
+	pending := previous
+	pending.Pending = &transaction{}
+	if err := m.save(pending); err != nil {
+		t.Fatal(err)
+	}
+	assertRejected(c)
+	if err := m.save(previous); err != nil {
+		t.Fatal(err)
+	}
+	// 用真实 Unix socket 验证开机流程的客户端协议及 helper 响应。
+	socket := filepath.Join(t.TempDir(), "g.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: Handler(m)}
+	defer server.Close()
+	go server.Serve(listener)
+	status, err := NewClient(socket).ResumeDNS(ctx, c)
+	if err != nil || !status.Applied || r.nft == "" || r.dnsRoutes == "" || r.dnsRules == "" {
+		t.Fatalf("resume: %+v %v", status, err)
+	}
+	if _, err := m.ResumeDNS(ctx, c); err == nil {
+		t.Fatal("resumed twice in same boot")
+	}
+	archives, _ := filepath.Glob(filepath.Join(m.StateDir, "state-previous-boot-*.json"))
+	if len(archives) != 1 {
+		t.Fatal("missing previous boot archive")
+	}
+	if _, err := m.Rollback(ctx); err != nil || r.sysctls["net/ipv4/conf/eth0/rp_filter"] != "1" {
+		t.Fatal("wrong baseline", err)
 	}
 }
