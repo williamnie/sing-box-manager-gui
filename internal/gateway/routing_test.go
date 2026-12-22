@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -59,6 +60,64 @@ func TestComplexPolicyRoutingRequiresManualResolution(t *testing.T) {
 	v, e = m.Check(ctx, "gateway", c)
 	if e != nil || !v.Ready {
 		t.Fatalf("own automatic rule range rejected: %+v %v", v, e)
+	}
+}
+
+// 规则取自 sing-box 1.14.2（issue #21）；优先级 1 的表号每次启动随机。
+func TestRunningSingBoxPolicyRules(t *testing.T) {
+	const running = "0:\tfrom all lookup 255\n1:\tfrom all lookup 3986793517\n9000:\tfrom all fwmark 0x2024 goto 9002\n9001:\tfrom all fwmark 0x2023 lookup 2022\n9002:\tfrom all nop\n32766:\tfrom all lookup 254\n32767:\tfrom all lookup 253\n32768:\tnot from all fwmark 0x2024 lookup 2022"
+	const owned4 = `[{"type":"local","dst":"127.0.0.1","dev":"eth0","scope":"host","flags":[]}]`
+	const owned6 = `[{"type":"local","dst":"::1","dev":"eth0","metric":1024,"flags":[],"pref":"medium"}]`
+	cases := []struct {
+		name, rules, table4, extra string
+		ready                      bool
+	}{
+		{name: "running", rules: running, table4: owned4, ready: true},
+		{name: "empty_table", rules: running, table4: `[]`, ready: true},
+		{name: "orphan_after_crash", rules: running + "\n1:\tfrom all lookup 12345", table4: owned4, ready: true},
+		{name: "foreign_route", rules: running, table4: `[{"type":"local","dst":"127.0.0.1","dev":"eth0"},{"dst":"default","gateway":"192.0.2.9","dev":"eth0"}]`, extra: "1: from all lookup 3986793517"},
+		{name: "foreign_local", rules: running, table4: `[{"type":"local","dst":"192.0.2.9","dev":"eth0"}]`, extra: "1: from all lookup 3986793517"},
+		{name: "selector_at_priority_1", rules: running + "\n1:\tfrom 192.0.2.7 lookup 3986793517", table4: owned4, extra: "1: from 192.0.2.7 lookup 3986793517"},
+		{name: "main_at_priority_1", rules: running + "\n1:\tfrom all lookup 254", table4: owned4, extra: "1: from all lookup 254"},
+		{name: "foreign_fallback_mark", rules: running + "\n32768:\tnot from all fwmark 0x99 lookup 2022", table4: owned4, extra: "32768: not from all fwmark 0x99 lookup 2022"},
+		{name: "foreign_rule", rules: running + "\n1000:\tfrom 192.0.2.0/24 lookup 200", table4: owned4, extra: "1000: from 192.0.2.0/24 lookup 200"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, r, c := fixture(t)
+			ctx := context.Background()
+			r.policyTables = map[string]string{"-4 3986793517": tc.table4, "-6 3986793517": owned6}
+			r.ipRules = tc.rules
+			// 尚无归属记录时，同样的规则属于其他实例。
+			if v, e := m.Check(ctx, "gateway", c); e != nil || v.Ready || !findingCode(v.Findings, "complex_policy_route") {
+				t.Fatalf("unowned rules accepted: %+v %v", v.Findings, e)
+			}
+			r.ipRules = ""
+			if _, e := m.Apply(ctx, "gateway", c); e != nil {
+				t.Fatal(e)
+			}
+			r.ipRules = tc.rules
+			before := r.mutations
+			v, e := m.Check(ctx, "gateway", c)
+			if e != nil || v.Ready != tc.ready {
+				t.Fatalf("check: %+v %v", v.Findings, e)
+			}
+			if !tc.ready {
+				found := false
+				for _, f := range v.Findings {
+					if f.Code != "complex_policy_route" || !strings.Contains(f.Message, tc.extra) {
+						t.Fatalf("unexpected finding: %+v", f)
+					}
+					found = found || strings.Contains(f.Message, "IPv4 规则："+tc.extra)
+				}
+				if !found {
+					t.Fatalf("rule text missing: %+v", v.Findings)
+				}
+			}
+			if r.mutations != before {
+				t.Fatal("check modified system")
+			}
+		})
 	}
 }
 

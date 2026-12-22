@@ -24,6 +24,7 @@ type fakeRunner struct {
 	rules         string
 	listeners     string
 	mutations     int
+	policyTables  map[string]string // "-4 表号" -> ip -j route 输出
 	dhcpActive    bool
 	fail          func(string, []string, string) bool
 }
@@ -161,6 +162,13 @@ func (r *fakeRunner) Run(_ context.Context, name string, args []string, in strin
 				return r.defaultRoutes, nil
 			}
 			return `[{"dst":"default","gateway":"192.0.2.1","dev":"eth0","metric":100}]`, nil
+		}
+		if len(args) == 6 && args[0] == "-j" && args[2] == "route" && args[4] == "table" {
+			out, ok := r.policyTables[args[1]+" "+args[5]]
+			if !ok {
+				return "Error: ipv4: FIB table does not exist.\nDump terminated", errors.New("exit status 2")
+			}
+			return out, nil
 		}
 		if args[0] == "-j" && args[1] == "route" {
 			return `[{"dev":"eth0"}]`, nil

@@ -131,5 +131,48 @@ func supportedPolicyRule(line string, applied bool) bool {
 		}
 	}
 	// 只在已有本实例归属时容许 sing-box 的固定自动规则区间和 fallback。
-	return applied && (priority >= 9000 && priority < 9020 || priority == 32768 && hasPair(line, "lookup", "main"))
+	return applied && (priority >= 9000 && priority < 9020 || priority == 32768 && (hasPair(line, "lookup", "main") || strings.Join(fields[1:], " ") == "not from all fwmark 0x2024 lookup 2022"))
+}
+
+// redirectRuleTable 识别 sing-tun auto_redirect 的优先级 1 规则；表号每次启动随机生成。
+// 形状相符不代表归属，调用者还须用 redirectTableOwned 核对表内容。
+func redirectRuleTable(line string) (string, bool) {
+	fields := strings.Fields(line)
+	if len(fields) != 5 || strings.Join(fields[:4], " ") != "1: from all lookup" {
+		return "", false
+	}
+	table, e := strconv.ParseUint(fields[4], 10, 32)
+	if e != nil || table == 0 || table >= 253 && table <= 255 {
+		return "", false
+	}
+	return fields[4], true
+}
+
+// redirectTableOwned 要求表内只有指向回环地址的 local 主机路由。
+// 空表或不存在的表不影响选路（如核心异常退出后的残留规则），同样放行。
+func (m *Manager) redirectTableOwned(ctx context.Context, family, table string) (bool, error) {
+	raw, e := m.run(ctx, "ip", "-j", family, "route", "show", "table", table)
+	if e != nil {
+		if strings.Contains(raw, "FIB table does not exist") {
+			return true, nil
+		}
+		return false, fmt.Errorf("无法读取策略路由表 %s: %w", table, e)
+	}
+	if strings.TrimSpace(raw) == "" {
+		return true, nil
+	}
+	var routes []defaultRoute
+	if e = json.Unmarshal([]byte(raw), &routes); e != nil {
+		return false, fmt.Errorf("策略路由表 %s 检查输出无效", table)
+	}
+	loopback := "127.0.0.1"
+	if family == "-6" {
+		loopback = "::1"
+	}
+	for _, r := range routes {
+		if r.Type != "local" || r.Destination != loopback || r.Device == "" || r.Gateway != "" || r.NHID != 0 || len(r.Nexthops) > 0 {
+			return false, nil
+		}
+	}
+	return true, nil
 }

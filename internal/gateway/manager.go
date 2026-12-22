@@ -775,16 +775,26 @@ func (m *Manager) audit(ctx context.Context, c Config, applied bool, add func(st
 			return e
 		}
 		for _, line := range strings.Split(out, "\n") {
+			rule := strings.Join(strings.Fields(line), " ")
+			if rule == "" {
+				continue
+			}
+			detail := fmt.Sprintf("（IPv%s 规则：%s）", family[1:], rule)
 			if hasPair(line, "lookup", "100") || hasPair(line, "fwmark", "0x1") {
-				add("error", "legacy_policy_route", "检测到旧透明代理策略路由（表 100/mark 1），须先人工确认和移除旧接管")
+				add("error", "legacy_policy_route", "检测到旧透明代理策略路由（表 100/mark 1），须先人工确认和移除旧接管"+detail)
 			}
-			if !applied && (hasPair(line, "lookup", "2022") || strings.HasPrefix(strings.TrimSpace(line), "9000:")) {
-				add("error", "tun_policy_route", "TUN 默认表 2022/规则 9000 已被占用")
+			if !applied && (hasPair(line, "lookup", "2022") || strings.HasPrefix(rule, "9000:")) {
+				add("error", "tun_policy_route", "TUN 默认表 2022/规则 9000 已被占用"+detail)
 			}
-			if strings.TrimSpace(line) != "" && !(c.AccessMode == "dns" && applied && validDNSRule(canonicalLines(line), c)) && !supportedPolicyRule(line, applied && c.AccessMode != "dns") {
-				add("error", "complex_policy_route", "检测到无法确认归属的策略路由；请先核对或隔离该规则，管理器不会自动改写路由")
+			supported := c.AccessMode == "dns" && applied && validDNSRule(canonicalLines(line), c) || supportedPolicyRule(line, applied && c.AccessMode != "dns")
+			if table, ok := redirectRuleTable(line); !supported && ok && applied && c.AccessMode != "dns" {
+				if supported, e = m.redirectTableOwned(ctx, family, table); e != nil {
+					return e
+				}
 			}
-
+			if !supported {
+				add("error", "complex_policy_route", "检测到无法确认归属的策略路由；请先核对或隔离该规则，管理器不会自动改写路由"+detail)
+			}
 		}
 	}
 	if c.DHCP.Enabled {
