@@ -79,3 +79,5 @@ jobs:
         with:
           files: dist/*
           generate_release_notes: true
+          # 带后缀的 tag（如 v0.3.11-rc1）为测试版，不成为 Latest，也不触发自动更新提示
+          prerelease: ${{ contains(github.ref_name, '-') }}
