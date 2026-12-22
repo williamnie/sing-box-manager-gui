@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"github.com/gin-gonic/gin"
 	"net/http"
@@ -25,7 +26,10 @@ func testServer(t *testing.T) *Server {
 		t.Fatal(e)
 	}
 	pm := daemon.NewProcessManager(filepath.Join(dir, "bin/sing-box"), filepath.Join(dir, "generated/config.json"), dir)
-	return NewServer(store, pm, nil, nil, "/test/sbm", 9090, "test")
+	s := NewServer(store, pm, nil, nil, "/test/sbm", 9090, "test")
+	// 单元测试不访问外部规则集地址。
+	s.probeRuleSet = func(context.Context, string) (int, error) { return 200, nil }
+	return s
 }
 func request(s *Server, method, path string, data any, cookie *http.Cookie, origin string) *httptest.ResponseRecorder {
 	raw, _ := json.Marshal(data)

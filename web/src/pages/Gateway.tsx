@@ -30,6 +30,8 @@ export default function Gateway() {
   const [status, setStatus] = useState<GatewayStatus | null>(null);
   const [result, setResult] = useState<{ title: string; data: unknown } | null>(null);
   const [error, setError] = useState('');
+  // 发布流程的错误紧邻操作按钮显示；页面较长，仅在顶部显示容易被错过。
+  const [deployError, setDeployError] = useState('');
   const [busy, setBusy] = useState('');
   const [confirmation, setConfirmation] = useState<'apply' | 'rollback' | 'restart' | null>(null);
   const [saved, setSaved] = useState(false);
@@ -76,12 +78,13 @@ export default function Gateway() {
 
   const edit = (changes: Partial<Settings>) => {
     setDraft((previous) => previous ? { ...previous, ...changes } : previous);
-    setSaved(false); setChecked(false); setResult(null);
+    setSaved(false); setChecked(false); setResult(null); setDeployError('');
   };
 
   const action = async (name: 'save' | 'preview' | 'check' | 'apply' | 'rollback' | 'restart') => {
     if (!draft) return;
-    setBusy(name); setError('');
+    setBusy(name); setError(''); setDeployError('');
+    if (name !== 'save') setResult(null);
     try {
       if (name === 'save') {
         const response = await gatewayApi.save(draft);
@@ -93,7 +96,15 @@ export default function Gateway() {
         const response = name === 'preview' ? await gatewayApi.preview(draft) : await gatewayApi.check(draft);
         setResult({ title: name === 'preview' ? '预期变更与资源归属' : '启用前检查', data: response.data.data });
         // 服务端始终在应用时重新检查；这里只表示用户已阅读检查结果。
-        if (name === 'check') setChecked(response.data.data?.ok === true || response.data.data?.ready === true);
+        if (name === 'check') {
+          const ready = response.data.data?.ok === true || response.data.data?.ready === true;
+          setChecked(ready);
+          if (!ready) {
+            const findings: { severity: string; message: string }[] = response.data.data?.findings || [];
+            setDeployError(findings.filter((item) => item.severity === 'error').map((item) => item.message).join('\n') || '安全预检未通过，请查看下方检查结果');
+            toast.error('安全预检未通过，原因见操作按钮下方');
+          }
+        }
       } else if (name === 'restart') {
         await gatewayApi.restartManager(); toast.success('管理服务重启已提交，请稍后重新登录');
       } else {
@@ -105,7 +116,14 @@ export default function Gateway() {
         toast.success(name === 'apply' ? '接入配置已应用，请按验证清单检查实际路径' : '已恢复项目管理的接管资源');
       }
       await refreshStatus();
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) {
+      const message = errorMessage(cause);
+      if (name === 'save') setError(message);
+      else {
+        setDeployError(message);
+        toast.error('操作失败，原因见操作按钮下方');
+      }
+    }
     finally { setBusy(''); setConfirmation(null); }
   };
 
@@ -490,6 +508,12 @@ export default function Gateway() {
               重启服务
             </Button>
           </div>
+
+          {deployError && (
+            <div role="alert" className="p-3.5 rounded-[3px] bg-rose-500/10 border border-rose-500/30 text-rose-400 whitespace-pre-wrap break-all">
+              [ERROR] {deployError}
+            </div>
+          )}
 
           {result && (
             <div className="mt-4 rounded-[3px] border border-white/[0.08] bg-[#050608] overflow-hidden">

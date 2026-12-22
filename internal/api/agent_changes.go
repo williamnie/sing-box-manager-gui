@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -741,6 +742,13 @@ func (s *Server) createChangeset(actor, tokenID, key string, body []byte) (*chan
 	} else {
 		warnings = append(warnings, "未安装 sing-box 内核，只完成了离线校验；应用时仍会执行内核校验")
 	}
+	report := s.checkRuleSets(context.Background(), []byte(raw), true)
+	if err := report.err(); err != nil {
+		return nil, false, agentFail(400, "ruleset_missing", "%s", logger.Redact(err.Error()))
+	}
+	for _, warning := range report.Warnings {
+		warnings = append(warnings, logger.Redact(warning))
+	}
 	drift, err := s.pendingDrift(base)
 	if err != nil {
 		return nil, false, agentFail(409, "pending_unknown", "%s", err.Error())
@@ -899,6 +907,9 @@ func (s *Server) applyChangeset(id, actor, tokenID, key string, confirmSeconds i
 	applied, existed, err := s.readAppliedConfig()
 	if err != nil {
 		return nil, false, agentFail(500, "config_unreadable", "无法读取已应用配置")
+	}
+	if err := s.requireRuleSets(context.Background(), []byte(raw)); err != nil {
+		return nil, false, agentFail(400, "ruleset_missing", "%s", logger.Redact(err.Error()))
 	}
 	running := s.processManager.IsRunning()
 	if err := s.agent.writeRecovery(id, recoveryPoint{Store: current, Config: applied, ConfigExisted: existed, Running: running, BootID: s.bootID()}); err != nil {

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"io/fs"
@@ -67,6 +68,7 @@ type Server struct {
 	agent             *agentManager
 	auditLog          *auditLog
 	fetchSubscription func(*storage.Subscription) error
+	probeRuleSet      func(context.Context, string) (int, error) // 测试替换，默认直连请求
 	bootID            func() string
 	router            *gin.Engine
 	sbmPath           string // sbm 可执行文件路径
@@ -125,6 +127,7 @@ func NewServer(store *storage.JSONStore, processManager *daemon.ProcessManager, 
 	s.execSelf = syscall.Exec
 	s.fetchSubscription = subService.Fetch
 	s.bootID = readBootID
+	s.probeRuleSet = probeRuleSet
 	kernelManager.SetInstallHook(func(candidate string) error {
 		s.operationMu.Lock()
 		defer s.operationMu.Unlock()

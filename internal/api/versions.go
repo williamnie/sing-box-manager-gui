@@ -92,6 +92,10 @@ func (s *Server) restorePreviousConfig(c *gin.Context) {
 		c.JSON(400, gin.H{"error": e.Error()})
 		return
 	}
+	if e = s.requireRuleSets(c.Request.Context(), previous); e != nil {
+		c.JSON(400, gin.H{"error": e.Error()})
+		return
+	}
 	original := s.store.GetSettings()
 	settings.AutoApply = false
 	if e = s.store.UpdateSettings(settings); e != nil {
