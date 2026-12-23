@@ -69,6 +69,23 @@ test('known runtime, gateway, update and nested parser errors render in English'
   assert.equal(translateBackend('解析失败: 不支持的协议: foo'), '解析失败: 不支持的协议: foo');
 });
 
+test('gateway preflight findings render in English with their details', async () => {
+  await setLocale('en');
+  assert.equal(translateBackend('LAN DNS 端口已被其他实例占用'), 'The LAN DNS port is in use by another instance');
+  assert.equal(
+    translateBackend('检测到无法确认归属的策略路由；请先核对或隔离该规则，管理器不会自动改写路由（IPv4 规则：1000: from 192.0.2.0/24 lookup 200）'),
+    'A policy routing rule of unknown ownership was detected; review or isolate it first. The manager will not rewrite routes automatically (IPv4 rule: 1000: from 192.0.2.0/24 lookup 200)');
+  assert.equal(
+    translateBackend('规则集文件不存在，应用后内核将无法启动： geosite-netflix（HTTP 404）： http://127.0.0.1:18765/geosite-netflix.srs'),
+    'Rule set file not found; the core would fail to start after applying: geosite-netflix (HTTP 404): http://127.0.0.1:18765/geosite-netflix.srs');
+  assert.match(
+    translateBackend('以下规则集文件不存在，未应用配置；请修正或停用引用它们的规则，或检查规则集下载地址：\na（HTTP 404）： http://x/a\nb（HTTP 410）： http://x/b'),
+    /download URL:\na（HTTP 404）： http:\/\/x\/a\nb（HTTP 410）： http:\/\/x\/b$/);
+  assert.equal(
+    translateBackend('候选配置应用失败，已恢复原配置和进程: sing-box 未能持续运行: FATAL[0000] start service'),
+    'Candidate apply failed; the original configuration and process were restored. sing-box did not keep running: FATAL[0000] start service');
+});
+
 test('only unchanged built-in preset names are localized', async () => {
   await setLocale('en');
   assert.equal(presetLabel('ad-block', '广告拦截'), 'Ad blocking');

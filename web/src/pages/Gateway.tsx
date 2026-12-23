@@ -102,8 +102,8 @@ export default function Gateway() {
           setChecked(ready);
           if (!ready) {
             const findings: { severity: string; message: string }[] = response.data.data?.findings || [];
-            setDeployError(findings.filter((item) => item.severity === 'error').map((item) => item.message).join('\n') || '安全预检未通过，请查看下方检查结果');
-            toast.error('安全预检未通过，原因见操作按钮下方');
+            setDeployError(findings.filter((item) => item.severity === 'error').map((item) => translateBackend(item.message)).join('\n') || t('安全预检未通过，请查看下方检查结果'));
+            toast.error(t('安全预检未通过，原因见操作按钮下方'));
           }
         }
       } else if (name === 'restart') {
@@ -122,7 +122,7 @@ export default function Gateway() {
       if (name === 'save') setError(message);
       else {
         setDeployError(message);
-        toast.error('操作失败，原因见操作按钮下方');
+        toast.error(t('操作失败，原因见操作按钮下方'));
       }
     }
     finally { setBusy(''); setConfirmation(null); }
