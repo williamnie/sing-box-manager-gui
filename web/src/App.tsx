@@ -19,8 +19,7 @@ const DNSQueries = lazy(() => import('./pages/DNSQueries'));
 const Agent = lazy(() => import('./pages/Agent'));
 
 function App() {
-  // Subscribing here re-renders the whole tree on a language change, so
-  // module-level t() calls pick the new locale without remounting pages.
+  // Refresh translated labels on locale changes without remounting pages.
   const locale = useLocale();
   return (
     <div data-locale={locale} className="contents">

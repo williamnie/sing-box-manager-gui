@@ -36,22 +36,22 @@ interface ValidationResult {
 }
 
 const baseOutboundOptions = [
-  { value: 'Proxy', label: t('Proxy（全部代理节点）') },
-  { value: 'DIRECT', label: t('DIRECT (直连)') },
-  { value: 'REJECT', label: t('REJECT (拦截)') },
+  { value: 'Proxy', label: 'Proxy（全部代理节点）' },
+  { value: 'DIRECT', label: 'DIRECT (直连)' },
+  { value: 'REJECT', label: 'REJECT (拦截)' },
 ];
 
 const ruleTypeOptions = [
-  { value: 'domain_suffix', label: t('域名后缀 (domain_suffix)') },
-  { value: 'domain_keyword', label: t('域名关键字 (domain_keyword)') },
-  { value: 'domain', label: t('完整域名 (domain)') },
-  { value: 'ip_cidr', label: t('IP 段 (ip_cidr)') },
-  { value: 'geosite', label: t('GeoSite 规则集') },
-  { value: 'geoip', label: t('GeoIP 规则集') },
-  { value: 'port', label: t('端口 (port)') },
-  { value: 'port_range', label: t('目标端口范围 (port_range)') },
-  { value: 'match', label: t('联合条件 (match)') },
-  { value: 'process_name', label: t('本机进程名 (process_name)') },
+  { value: 'domain_suffix', label: '域名后缀 (domain_suffix)' },
+  { value: 'domain_keyword', label: '域名关键字 (domain_keyword)' },
+  { value: 'domain', label: '完整域名 (domain)' },
+  { value: 'ip_cidr', label: 'IP 段 (ip_cidr)' },
+  { value: 'geosite', label: 'GeoSite 规则集' },
+  { value: 'geoip', label: 'GeoIP 规则集' },
+  { value: 'port', label: '端口 (port)' },
+  { value: 'port_range', label: '目标端口范围 (port_range)' },
+  { value: 'match', label: '联合条件 (match)' },
+  { value: 'process_name', label: '本机进程名 (process_name)' },
 ];
 
 const defaultRule: Omit<Rule, 'id'> = {
@@ -194,7 +194,7 @@ export default function Rules() {
 
   // 合并导入出站与管理器节点，按标签去重；后端负责拒绝真实配置中的同名冲突。
   const getAllOutboundOptions = () => {
-    const options = new Map(baseOutboundOptions.map((option) => [option.value, option]));
+    const options = new Map(baseOutboundOptions.map(({ value, label }) => [value, { value, label: t(label) }]));
     const addOption = (value: string, label: string) => {
       if (!options.has(value)) options.set(value, { value, label });
     };
@@ -467,7 +467,7 @@ export default function Rules() {
                 >
                   {ruleTypeOptions.map((opt) => (
                     <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
+                      {t(opt.label)}
                     </SelectItem>
                   ))}
                 </AppSelect>

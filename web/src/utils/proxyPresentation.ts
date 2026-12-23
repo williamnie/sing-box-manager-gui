@@ -1,5 +1,5 @@
 import type { RuntimeProxy } from '../api/runtime';
-import { t } from '../i18n';
+import { t } from '../i18n/index.ts';
 
 export interface ProxyContext { importedTags: Set<string>; filters: Map<string, string>; hasImported: boolean; managedOnly?: boolean }
 export function proxyPresentation(proxy: RuntimeProxy, context: ProxyContext) {

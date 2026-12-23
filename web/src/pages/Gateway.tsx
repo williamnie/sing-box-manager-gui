@@ -346,7 +346,7 @@ export default function Gateway() {
                     <div key={group.id} className="grid md:grid-cols-[1fr_1fr_1fr_auto] gap-3 p-3 rounded-[3px] bg-[#07080b] border border-white/[0.05] items-center">
                       <Input label={t('组名')} value={group.name} onValueChange={(name) => edit({ device_groups: groups.map((item) => item.id === group.id ? { ...item, name } : item) })} variant="bordered" classNames={{ inputWrapper: "bg-black/60 border-white/[0.1] rounded-[2px]" }} />
                       <AppSelect label={t('路由策略')} disabledKeys={dnsBypass ? ['strict'] : []} selectedKeys={[group.policy]} onChange={(event) => edit({ device_groups: groups.map((item) => item.id === group.id ? { ...item, policy: event.target.value as DevicePolicy } : item) })}>
-                        {Object.entries(policyLabels).map(([value, label]) => <SelectItem key={value}>{label}</SelectItem>)}
+                        {Object.entries(policyLabels).map(([value, label]) => <SelectItem key={value}>{t(label)}</SelectItem>)}
                       </AppSelect>
                       <Input label={t('指定代理出站')} placeholder="Proxy" isDisabled={group.policy !== 'strict'} value={group.outbound || ''} onValueChange={(outbound) => edit({ device_groups: groups.map((item) => item.id === group.id ? { ...item, outbound } : item) })} variant="bordered" classNames={{ inputWrapper: "bg-black/60 border-white/[0.1] rounded-[2px]" }} />
                       <Button aria-label={t('删除分组 {p1}', { p1: group.name })} isIconOnly size="sm" className="size-8 rounded-[2px] bg-rose-500/10 text-rose-400 hover:bg-rose-500/20" isDisabled={devices.some((device) => device.group_id === group.id) || reservations.some((reservation) => reservation.group === group.id)} onPress={() => edit({ device_groups: groups.filter((item) => item.id !== group.id) })}>
@@ -497,7 +497,7 @@ export default function Gateway() {
                 </div>
                 <div className="shrink-0 text-right">
                   <span className="text-xs px-2 py-0.5 rounded-[2px] bg-[#ff5722]/10 border border-[#ff5722]/30 text-[#ff5722]">
-                    {policyLabels[device.policy] || device.policy} &rarr; {device.outbound}
+                    {policyLabels[device.policy] ? t(policyLabels[device.policy]) : device.policy} &rarr; {device.outbound}
                   </span>
                 </div>
               </div>

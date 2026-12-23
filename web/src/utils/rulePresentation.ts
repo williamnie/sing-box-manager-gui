@@ -1,14 +1,14 @@
 import type { Rule } from '../store';
-import { t } from '../i18n';
+import { t } from '../i18n/index.ts';
 
 type Match = Record<string, unknown>;
 
 const protocols: Record<string, string> = { stun: 'STUN 流量', bittorrent: 'BT / PT 流量', dns: 'DNS 查询', http: 'HTTP 流量', tls: 'TLS 流量', quic: 'QUIC 流量' };
 const labels: Record<string, string> = {
-  domain: t('域名'), domain_suffix: t('域名及子域名'), domain_keyword: t('域名包含'),
-  domain_regex: t('域名表达式'), ip_cidr: t('目标 IP'), rule_set: t('规则集'),
-  port: t('目标端口'), port_range: t('目标端口范围'), process_name: t('本机进程'),
-  source_port: t('来源端口'), source_port_range: t('来源端口范围'),
+  domain: '域名', domain_suffix: '域名及子域名', domain_keyword: '域名包含',
+  domain_regex: '域名表达式', ip_cidr: '目标 IP', rule_set: '规则集',
+  port: '目标端口', port_range: '目标端口范围', process_name: '本机进程',
+  source_port: '来源端口', source_port_range: '来源端口范围',
 };
 
 function values(value: unknown): string[] {
@@ -28,7 +28,7 @@ export function describeMatch(rule: Match): { source: string; traffic: string; a
     if (key === 'protocol') parts.push(entries.map((entry) => t(protocols[entry] || '{entry} 协议', { entry })).join(' / '));
     else if (key === 'network') parts.push(t('{p1} 传输', { p1: entries.map((entry) => entry.toUpperCase()).join(' / ') }));
     else if (key === 'ip_is_private' && value === true) parts.push(t('内网目标地址'));
-    else if (labels[key]) parts.push(`${labels[key]}：${entries.join('、')}`);
+    else if (labels[key]) parts.push(`${t(labels[key])}：${entries.join('、')}`);
     else advanced = true;
   }
   if (rule.type && rule.type !== 'default') advanced = true;

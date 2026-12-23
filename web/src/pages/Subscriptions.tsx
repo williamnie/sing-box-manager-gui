@@ -51,20 +51,20 @@ const nodeTypeOptions = [
 ];
 
 const countryOptions = [
-  { code: 'HK', name: t('香港'), emoji: '🇭🇰' },
-  { code: 'TW', name: t('台湾'), emoji: '🇹🇼' },
-  { code: 'JP', name: t('日本'), emoji: '🇯🇵' },
-  { code: 'KR', name: t('韩国'), emoji: '🇰🇷' },
-  { code: 'SG', name: t('新加坡'), emoji: '🇸🇬' },
-  { code: 'US', name: t('美国'), emoji: '🇺🇸' },
-  { code: 'GB', name: t('英国'), emoji: '🇬🇧' },
-  { code: 'DE', name: t('德国'), emoji: '🇩🇪' },
-  { code: 'FR', name: t('法国'), emoji: '🇫🇷' },
-  { code: 'NL', name: t('荷兰'), emoji: '🇳🇱' },
-  { code: 'AU', name: t('澳大利亚'), emoji: '🇦🇺' },
-  { code: 'CA', name: t('加拿大'), emoji: '🇨🇦' },
-  { code: 'RU', name: t('俄罗斯'), emoji: '🇷🇺' },
-  { code: 'IN', name: t('印度'), emoji: '🇮🇳' },
+  { code: 'HK', name: '香港', emoji: '🇭🇰' },
+  { code: 'TW', name: '台湾', emoji: '🇹🇼' },
+  { code: 'JP', name: '日本', emoji: '🇯🇵' },
+  { code: 'KR', name: '韩国', emoji: '🇰🇷' },
+  { code: 'SG', name: '新加坡', emoji: '🇸🇬' },
+  { code: 'US', name: '美国', emoji: '🇺🇸' },
+  { code: 'GB', name: '英国', emoji: '🇬🇧' },
+  { code: 'DE', name: '德国', emoji: '🇩🇪' },
+  { code: 'FR', name: '法国', emoji: '🇫🇷' },
+  { code: 'NL', name: '荷兰', emoji: '🇳🇱' },
+  { code: 'AU', name: '澳大利亚', emoji: '🇦🇺' },
+  { code: 'CA', name: '加拿大', emoji: '🇨🇦' },
+  { code: 'RU', name: '俄罗斯', emoji: '🇷🇺' },
+  { code: 'IN', name: '印度', emoji: '🇮🇳' },
 ];
 
 const defaultNode: Node = {

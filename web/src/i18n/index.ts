@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from 'react';
-import { backendTemplates, en } from './en';
 
 export type Locale = 'zh-CN' | 'en';
 
@@ -29,7 +28,9 @@ function detect(): Locale {
   return language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
 }
 
-let current: Locale = detect();
+let current: Locale = 'zh-CN';
+let requested: Locale = current;
+let english: typeof import('./en.ts') | undefined;
 
 function applyDocumentLocale(locale: Locale) {
   if (typeof document !== 'undefined') {
@@ -37,20 +38,34 @@ function applyDocumentLocale(locale: Locale) {
   }
 }
 
-applyDocumentLocale(current);
+export function initializeLocale() {
+  return changeLocale(detect(), false);
+}
 
 export function getLocale(): Locale {
   return current;
 }
 
 export function setLocale(locale: Locale) {
-  if (locale === current) return;
-  current = locale;
+  return changeLocale(locale, true);
+}
+
+async function changeLocale(locale: Locale, persist: boolean) {
+  requested = locale;
+  if (locale === 'en' && !english) {
+    english = await import('./en.ts');
+    // A newer selection takes precedence while the chunk is loading.
+    if (requested !== locale) return;
+  }
   applyDocumentLocale(locale);
-  try {
-    localStorage.setItem(STORAGE_KEY, locale);
-  } catch {
-    // Ignore storage failures; the choice still applies for this session.
+  if (current === locale) return;
+  current = locale;
+  if (persist) {
+    try {
+      localStorage.setItem(STORAGE_KEY, locale);
+    } catch {
+      // Ignore storage failures; the choice still applies for this session.
+    }
   }
   listeners.forEach((listener) => listener());
 }
@@ -70,7 +85,7 @@ export function useLocale(): Locale {
  * Placeholders use `{name}` and are filled from `params`.
  */
 export function t(message: string, params?: Record<string, string | number | boolean | null | undefined>): string {
-  let text = current === 'zh-CN' ? message : en[message] ?? message;
+  let text = current === 'en' && english && Object.hasOwn(english.en, message) ? english.en[message] : message;
   if (params) {
     for (const [key, value] of Object.entries(params)) {
       text = text.split(`{${key}}`).join(value === null || value === undefined ? '' : String(value));
@@ -81,12 +96,12 @@ export function t(message: string, params?: Record<string, string | number | boo
 
 let compiledTemplates: Array<{ re: RegExp; replacement: string }> | null = null;
 
-function getCompiledTemplates() {
+function getCompiledTemplates(backendTemplates: Array<[string, string]>) {
   if (compiledTemplates) return compiledTemplates;
   compiledTemplates = backendTemplates.map(([template, replacement]) => {
     const parts = template.split(/%[svdwq]/);
-    const pattern = parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(.*)');
-    return { re: new RegExp(`^${pattern}`), replacement };
+    const pattern = parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('([\\s\\S]*)');
+    return { re: new RegExp(`^${pattern}$`), replacement };
   });
   return compiledTemplates;
 }
@@ -99,17 +114,12 @@ function getCompiledTemplates() {
  */
 export function translateBackend(message: string | undefined | null): string {
   if (!message) return '';
-  if (current === 'zh-CN') return message;
-  const exact = en[message];
-  if (exact) return exact;
-  for (const { re, replacement } of getCompiledTemplates()) {
+  if (current === 'zh-CN' || !english) return message;
+  if (Object.hasOwn(english.en, message)) return english.en[message];
+  for (const { re, replacement } of getCompiledTemplates(english.backendTemplates)) {
     const match = message.match(re);
     if (match) {
-      let text = replacement;
-      for (let i = 1; i < match.length; i++) {
-        text = text.split(`{${i - 1}}`).join(match[i] ?? '');
-      }
-      return text;
+      return replacement.replace(/\{(\d+)\}/g, (_, index) => match[Number(index) + 1]);
     }
   }
   return message;

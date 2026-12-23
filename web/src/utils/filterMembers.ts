@@ -1,5 +1,5 @@
 import type { Filter, ManualNode, Node, Subscription } from '../store';
-import { t } from '../i18n';
+import { t } from '../i18n/index.ts';
 
 export interface FilterCandidate { node: Node; source: string; subscriptionID: string }
 

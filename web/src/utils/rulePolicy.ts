@@ -1,11 +1,11 @@
 import type { DeviceGroup, Rule } from '../store';
-import { t } from '../i18n';
+import { t } from '../i18n/index.ts';
 
 export const devicePolicyLabels = {
-  split: t('普通分流（推荐）'),
-  strict: t('严格全代理'),
-  direct: t('整机直连'),
-  bypass: t('绕过接管'),
+  split: '普通分流（推荐）',
+  strict: '严格全代理',
+  direct: '整机直连',
+  bypass: '绕过接管',
 };
 
 export function splitGroupForNewDevice(groups: DeviceGroup[], newID: string): DeviceGroup {

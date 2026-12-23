@@ -1,6 +1,6 @@
 import type { ConnectionSnapshot, RuntimeConnection, RuntimeProxy } from '../api/runtime';
 import type { ObservedGatewayClient } from '../api/gatewayClients';
-import { t } from '../i18n';
+import { t } from '../i18n/index.ts';
 
 export function formatBytes(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '0 B';

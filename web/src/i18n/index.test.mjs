@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { backendTemplates } from './en.ts';
+import { getLocale, setLocale, subscribeLocale, t, translateBackend } from './index.ts';
+import { importedMatchFields } from '../utils/importedRuleEditor.ts';
+import { devicePolicyLabels } from '../utils/rulePolicy.ts';
+import { describeMatch } from '../utils/rulePresentation.ts';
+
+test('English backend errors keep the complete reason and status', async () => {
+  await setLocale('en');
+  assert.equal(translateBackend('解析失败: unsupported protocol foo'), 'Parse failed: unsupported protocol foo');
+  assert.equal(translateBackend('添加成功，但自动应用配置失败: timeout'), 'Added, but auto-apply failed: timeout');
+  assert.equal(translateBackend('无法访问规则集: EOF'), 'Cannot access rule set: EOF');
+  assert.equal(translateBackend('规则集不存在 (HTTP 404)'), 'Rule set not found (HTTP 404)');
+  assert.equal(translateBackend('配置检查失败: line 1\nline 2'), 'Configuration check failed: line 1\nline 2');
+  const detail = 'exit status 1: invalid route\n  line 2: unknown field\r\n';
+  assert.equal(translateBackend('配置检查失败: ' + detail), 'Configuration check failed: ' + detail);
+  assert.equal(translateBackend('下载 file{1} 失败：EOF'), 'Failed to download file{1}: EOF');
+});
+
+test('fixed backend messages only match the entire input', async () => {
+  await setLocale('en');
+  assert.equal(translateBackend('无效 PID'), 'Invalid PID');
+  for (const message of ['无效 PID: 123', '无效 PID\nextra', '未知错误', 'constructor']) {
+    assert.equal(translateBackend(message), message);
+  }
+});
+
+test('every backend template preserves its arguments', async () => {
+  await setLocale('en');
+  for (const [source, translation] of backendTemplates) {
+    let count = 0;
+    const message = source.replace(/%[svdwq]/g, () => String(400 + count++));
+    const expected = translation.replace(/\{(\d+)\}/g, (_, i) => String(400 + Number(i)));
+    assert.equal(translateBackend(message), expected, source);
+    for (let i = 0; i < count; i++) assert.ok(expected.includes(String(400 + i)), source);
+  }
+});
+
+test('switching languages updates rule labels and backend messages without reimporting modules', async () => {
+  await setLocale('zh-CN');
+  const changes = [];
+  const unsubscribe = subscribeLocale(() => changes.push([getLocale(), t(devicePolicyLabels.split)]));
+  try {
+    await setLocale('en');
+    assert.equal(t(importedMatchFields.domain), 'Exact domain');
+    assert.match(describeMatch({ domain: 'example.org' }).traffic, /^Domain/);
+    assert.equal(translateBackend('解析失败: EOF'), 'Parse failed: EOF');
+    await setLocale('zh-CN');
+    assert.equal(t(importedMatchFields.domain), '完整域名');
+    assert.equal(describeMatch({ domain: 'example.org' }).traffic, '域名：example.org');
+    assert.equal(translateBackend('解析失败: EOF'), '解析失败: EOF');
+    assert.deepEqual(changes, [['en', 'Split routing (recommended)'], ['zh-CN', '普通分流（推荐）']]);
+  } finally {
+    unsubscribe();
+  }
+});
