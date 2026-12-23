@@ -10,7 +10,7 @@ import { toast } from '../components/Toast';
 import ConfirmModal from '../components/ConfirmModal';
 import ListInput from '../components/ListInput';
 import { devicePolicyLabels, splitGroupForNewDevice } from '../utils/rulePolicy';
-import { t } from '../i18n';
+import { t, translateBackend } from '../i18n';
 
 const policyLabels = devicePolicyLabels;
 const defaultGateway: GatewayConfig = {
@@ -180,7 +180,7 @@ export default function Gateway() {
 
       {status?.warnings?.filter((warning) => warning !== status.helper?.ipv6?.error).map((warning) => (
         <div key={warning} className="p-3.5 rounded-[3px] bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 font-mono text-xs">
-          [WARNING] {warning}
+          [WARNING] {translateBackend(warning)}
         </div>
       ))}
 
@@ -188,7 +188,7 @@ export default function Gateway() {
       <div className="rounded-[4px] border border-white/[0.08] bg-[#0b0c10] overflow-hidden">
         <div className="h-10 px-4 border-b border-white/[0.08] bg-[#0e1017] flex items-center justify-between">
           <span className="font-mono text-xs text-white font-semibold uppercase tracking-wider">
-            // 部署角色与目标系统 (TARGET ARCHITECTURE)
+            {t('// 部署角色与目标系统 (TARGET ARCHITECTURE)')}
           </span>
           <div className="flex items-center gap-2 font-mono text-[10px]">
             <span className={`px-2 py-0.5 rounded-[2px] border ${saved ? 'bg-white/[0.04] border-white/[0.08] text-zinc-400' : 'bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300'}`}>
@@ -316,7 +316,7 @@ export default function Gateway() {
                   <div className="md:col-span-2 rounded border border-white/10 p-3 text-xs space-y-2" aria-label={t('自动 IPv6 运行状态')}>
                     <p>{t('当前 LAN IPv6 前缀：')}{status.helper.ipv6.prefixes.length ? status.helper.ipv6.prefixes.join(t('、')) : t('未发现可用前缀，保护仍保留')}</p>
                     <p className="text-zinc-500">{t('最近前缀变更：')}{status.helper.ipv6.updated_at ? new Date(status.helper.ipv6.updated_at).toLocaleString() : t('暂无')}{' '}{t('· 版本')}{' '}{status.helper.ipv6.generation}</p>
-                    {status.helper.ipv6.error ? <p role="alert" className="text-amber-500">{status.helper.ipv6.error}</p> : null}
+                    {status.helper.ipv6.error ? <p role="alert" className="text-amber-500">{translateBackend(status.helper.ipv6.error)}</p> : null}
                   </div>
                 ) : null}
                 {!dnsBypass && (
@@ -417,7 +417,7 @@ export default function Gateway() {
       <div className="rounded-[4px] border border-white/[0.09] bg-[#0b0c10] overflow-hidden shadow-lg">
         <div className="h-10 px-4 border-b border-white/[0.08] bg-[#0e1017] flex items-center justify-between">
           <span className="font-mono text-xs text-white font-semibold uppercase tracking-wider">
-            // 安全验证与系统应用流水线 (EXECUTION PIPELINE)
+            {t('// 安全验证与系统应用流水线 (EXECUTION PIPELINE)')}
           </span>
           <span className="font-mono text-[10px] text-zinc-500">STAGE: PRE-FLIGHT VERIFIED</span>
         </div>

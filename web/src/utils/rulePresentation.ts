@@ -11,6 +11,15 @@ const labels: Record<string, string> = {
   source_port: '来源端口', source_port_range: '来源端口范围',
 };
 
+// Only localize the built-in names. Keep renamed groups and outbound tags intact.
+const presetNames: Record<string, string> = {
+  'ad-block': '广告拦截', 'ai-services': 'AI 服务', cn: '中国地区', private: '私有网络',
+};
+
+export function presetLabel(id: string, name: string): string {
+  return presetNames[id] === name ? t(name) : name;
+}
+
 function values(value: unknown): string[] {
   if (Array.isArray(value)) return value.map(String);
   return value === undefined || value === null || value === '' ? [] : [String(value)];

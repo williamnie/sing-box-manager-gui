@@ -4,7 +4,7 @@ import { Button } from '@nextui-org/react';
 import { ArrowUpCircle, X } from 'lucide-react';
 import { useUpdateStore } from '../store/update';
 import UpdateInstallButton from './UpdateInstallButton';
-import { t } from '../i18n';
+import { t, translateBackend } from '../i18n';
 
 const POLL_MS = 30 * 60 * 1000;
 
@@ -31,7 +31,7 @@ export default function UpdateBanner() {
             <span className="ml-2 font-mono font-normal text-zinc-500">{t('当前 v{p1}', { p1: status.current_version })}</span>
           </p>
           <p className="mt-0.5 text-zinc-600 dark:text-zinc-400">
-            {status.install_blocked || t('不会自动下载，点击“立即更新”后才会安装。')}
+            {translateBackend(status.install_blocked) || t('不会自动下载，点击“立即更新”后才会安装。')}
           </p>
         </div>
         <div className="flex gap-2">

@@ -880,7 +880,7 @@ export default function Settings() {
 
             {(!formData.hosts || formData.hosts.length === 0) && systemHosts.length === 0 && (
               <p className="font-mono text-xs text-zinc-600 text-center py-4">
-                // 暂无自定义 Hosts 映射规则
+                {t('// 暂无自定义 Hosts 映射规则')}
               </p>
             )}
           </div>

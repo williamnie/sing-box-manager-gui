@@ -4,7 +4,7 @@ import { ArrowRight, Pencil, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { errorMessage, ruleApi } from '../api';
 import type { DevicePolicy, Rule, RuleGroup } from '../store';
-import { actionLabel, applicationStatus, customRuleMatch, describeMatch, isConfigurationApplied, outboundLabel } from '../utils/rulePresentation';
+import { actionLabel, applicationStatus, customRuleMatch, describeMatch, isConfigurationApplied, outboundLabel, presetLabel } from '../utils/rulePresentation';
 import ImportedRuleEditor from './ImportedRuleEditor';
 import type { ImportedRuleSelection } from './ImportedRuleEditor';
 import ConfirmModal from './ConfirmModal';
@@ -57,7 +57,7 @@ function savedRules(overview: Overview | null, props: Props): ReadableRule[] {
     origin: '自定义', enabled: rule.enabled, outcome: outboundLabel(effective(rule.outbound), props.outbounds), rule,
   }));
   const groups = props.groups.map((group): ReadableRule => ({
-    id: `group-${group.id}`, title: group.name, source: t('所有来源'),
+    id: `group-${group.id}`, title: presetLabel(group.id, group.name), source: t('所有来源'),
     traffic: [group.site_rules?.length ? t('网站分类：{p1}', { p1: group.site_rules.join('、') }) : '', group.ip_rules?.length ? t('IP 分类：{p1}', { p1: group.ip_rules.join('、') }) : ''].filter(Boolean).join(' · ') || t('尚未配置匹配条件'),
     origin: '预设', enabled: group.enabled, outcome: outboundLabel(effective(group.outbound), props.outbounds), group,
   }));
@@ -379,7 +379,7 @@ export default function RuleOverview(props: Props) {
           {diagnosticsOpen && (
             <div className="space-y-4 mt-4 pt-3 border-t border-white/[0.06]">
               <p className="text-zinc-500 text-[11px] leading-relaxed">
-                {t('路由匹配管道：嗅探 / DNS → 设备策略 → hosts → 自定义规则 (按优先级升序) → 预设规则组 → 导入规则次序')} &rarr; 最终兜底出站。
+                {t('路由匹配管道：嗅探 / DNS → 设备策略 → hosts → 自定义规则 (按优先级升序) → 预设规则组 → 导入规则次序 → 最终兜底出站。')}
               </p>
               <Tabs
                 aria-label={t('诊断版本')}

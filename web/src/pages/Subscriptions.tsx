@@ -618,7 +618,7 @@ export default function Subscriptions() {
                     >{t('解析')}</Button>
                   </div>
                   {parseError && (
-                    <p className="text-sm text-danger">{parseError}</p>
+                    <p className="text-sm text-danger whitespace-pre-wrap break-words">{parseError}</p>
                   )}
                   <p className="text-xs text-gray-400">
                     {t('支持的协议: ss://, vmess://, vless://, trojan://, hysteria2://, tuic://, socks://')}
@@ -681,7 +681,7 @@ export default function Subscriptions() {
                         }}
                       >
                         {countryOptions.map((opt) => (
-                          <SelectItem key={opt.code} value={opt.code}>
+                          <SelectItem key={opt.code} value={opt.code} textValue={t(opt.name)}>
                             {opt.emoji} {t(opt.name)}
                           </SelectItem>
                         ))}

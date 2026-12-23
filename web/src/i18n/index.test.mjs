@@ -4,7 +4,7 @@ import { backendTemplates } from './en.ts';
 import { getLocale, setLocale, subscribeLocale, t, translateBackend } from './index.ts';
 import { importedMatchFields } from '../utils/importedRuleEditor.ts';
 import { devicePolicyLabels } from '../utils/rulePolicy.ts';
-import { describeMatch } from '../utils/rulePresentation.ts';
+import { describeMatch, presetLabel } from '../utils/rulePresentation.ts';
 
 test('English backend errors keep the complete reason and status', async () => {
   await setLocale('en');
@@ -54,4 +54,26 @@ test('switching languages updates rule labels and backend messages without reimp
   } finally {
     unsubscribe();
   }
+});
+
+test('known runtime, gateway, update and nested parser errors render in English', async () => {
+  await setLocale('en');
+  assert.equal(translateBackend('受管内核未运行'), 'The managed core is not running');
+  assert.equal(translateBackend('网关辅助服务不可用: dial unix: EOF'), 'Gateway helper unavailable: dial unix: EOF');
+  assert.equal(translateBackend('无法连接 GitHub，请检查网络或配置 GitHub 代理'),
+    'Cannot connect to GitHub. Check your network or configure a GitHub proxy.');
+  assert.equal(translateBackend('解析失败: 不支持的协议: foo'), 'Parse failed: unsupported protocol foo');
+  assert.equal(translateBackend('解析失败: 解析服务器地址失败: 无效的端口: xyz'), 'Parse failed: invalid port xyz');
+  assert.equal(translateBackend('解析失败: 未知原因\nline 2'), 'Parse failed: 未知原因\nline 2');
+  await setLocale('zh-CN');
+  assert.equal(translateBackend('解析失败: 不支持的协议: foo'), '解析失败: 不支持的协议: foo');
+});
+
+test('only unchanged built-in preset names are localized', async () => {
+  await setLocale('en');
+  assert.equal(presetLabel('ad-block', '广告拦截'), 'Ad blocking');
+  assert.equal(presetLabel('ad-block', '私有网络'), '私有网络');
+  assert.equal(presetLabel('custom', '广告拦截'), '广告拦截');
+  await setLocale('zh-CN');
+  assert.equal(presetLabel('ad-block', '广告拦截'), '广告拦截');
 });

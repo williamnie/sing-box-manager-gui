@@ -4,7 +4,7 @@ import { Button, Switch } from '@nextui-org/react';
 import { ArrowUpCircle, CheckCircle, ExternalLink, RefreshCw } from 'lucide-react';
 import { useUpdateStore } from '../store/update';
 import UpdateInstallButton from './UpdateInstallButton';
-import { t } from '../i18n';
+import { t, translateBackend } from '../i18n';
 
 function formatTime(value?: string) {
   return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : t('尚未检查');
@@ -74,9 +74,9 @@ export default function UpdatePanel() {
                 {t('最近检查：')}{formatTime(status.checked_at)}
                 {latest && t(' · 最新发布：v{p1}', { p1: latest.version })}
               </p>
-              {status.error && <p className="font-mono text-[11px] text-rose-400 mt-0.5">{status.error}</p>}
+              {status.error && <p className="font-mono text-[11px] text-rose-400 mt-0.5">{translateBackend(status.error)}</p>}
               {status.available && status.install_blocked && (
-                <p className="font-mono text-[11px] text-amber-400 mt-0.5">{status.install_blocked}</p>
+                <p className="font-mono text-[11px] text-amber-400 mt-0.5">{translateBackend(status.install_blocked)}</p>
               )}
             </div>
           </div>
