@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { backendTemplates } from './en.ts';
-import { getLocale, setLocale, subscribeLocale, t, translateBackend } from './index.ts';
+import { getLocale, initializeLocale, setLocale, subscribeLocale, t, translateBackend } from './index.ts';
 import { importedMatchFields } from '../utils/importedRuleEditor.ts';
 import { devicePolicyLabels } from '../utils/rulePolicy.ts';
 import { describeMatch, presetLabel } from '../utils/rulePresentation.ts';
@@ -93,4 +93,25 @@ test('only unchanged built-in preset names are localized', async () => {
   assert.equal(presetLabel('custom', '广告拦截'), '广告拦截');
   await setLocale('zh-CN');
   assert.equal(presetLabel('ad-block', '广告拦截'), '广告拦截');
+});
+
+test('the initial language follows English browsers, defaults to Chinese and respects a saved choice', async (context) => {
+  const originals = ['navigator', 'localStorage'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+  context.after(() => {
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  });
+  const start = async (language, saved = null) => {
+    Object.defineProperty(globalThis, 'navigator', { value: { language }, configurable: true });
+    Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => saved, setItem() {} }, configurable: true });
+    await initializeLocale();
+    return getLocale();
+  };
+  for (const language of ['en', 'en-US', 'EN-gb']) assert.equal(await start(language), 'en', language);
+  for (const language of ['zh-CN', 'zh-TW', 'zh', 'ja-JP', 'de', 'enm', '', undefined]) assert.equal(await start(language), 'zh-CN', String(language));
+  assert.equal(await start('en-US', 'zh-CN'), 'zh-CN');
+  assert.equal(await start('ja-JP', 'en'), 'en');
+  assert.equal(await start('ja-JP', 'unknown'), 'zh-CN');
 });

@@ -20,12 +20,13 @@ function readSaved(): Locale | null {
   return null;
 }
 
+// A manual choice wins. Otherwise only English browsers start in English;
+// every other or unknown language starts in Chinese, the source language.
 function detect(): Locale {
   const saved = readSaved();
   if (saved) return saved;
-  const language =
-    (typeof navigator !== 'undefined' && (navigator.language || (navigator as { userLanguage?: string }).userLanguage)) || 'en-US';
-  return language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+  const language = typeof navigator === 'undefined' ? '' : navigator.language || '';
+  return /^en(-|$)/i.test(language) ? 'en' : 'zh-CN';
 }
 
 let current: Locale = 'zh-CN';
