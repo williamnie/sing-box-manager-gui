@@ -63,9 +63,10 @@ func TestComplexPolicyRoutingRequiresManualResolution(t *testing.T) {
 	}
 }
 
-// 规则取自 sing-box 1.14.2（issue #21）；优先级 1 的表号每次启动随机。
+// 规则取自 sing-box 1.14.2 和 1.14.10（issue #21）；优先级 1 的表号每次启动随机。
 func TestRunningSingBoxPolicyRules(t *testing.T) {
 	const running = "0:\tfrom all lookup 255\n1:\tfrom all lookup 3986793517\n9000:\tfrom all fwmark 0x2024 goto 9002\n9001:\tfrom all fwmark 0x2023 lookup 2022\n9002:\tfrom all nop\n32766:\tfrom all lookup 254\n32767:\tfrom all lookup 253\n32768:\tnot from all fwmark 0x2024 lookup 2022"
+	const masked = "0:\tfrom all lookup 255\n1:\tfrom all lookup 3986793517\n9000:\tfrom all fwmark 0x2024/0x2025 goto 9002\n9001:\tfrom all fwmark 0x2023 lookup 2022\n9002:\tfrom all nop\n32766:\tfrom all lookup 254\n32767:\tfrom all lookup 253\n32768:\tnot from all fwmark 0x2024/0x2025 lookup 2022"
 	const owned4 = `[{"type":"local","dst":"127.0.0.1","dev":"eth0","scope":"host","flags":[]}]`
 	const owned6 = `[{"type":"local","dst":"::1","dev":"eth0","metric":1024,"flags":[],"pref":"medium"}]`
 	cases := []struct {
@@ -73,6 +74,7 @@ func TestRunningSingBoxPolicyRules(t *testing.T) {
 		ready                      bool
 	}{
 		{name: "running", rules: running, table4: owned4, ready: true},
+		{name: "running_masked", rules: masked, table4: owned4, ready: true},
 		{name: "empty_table", rules: running, table4: `[]`, ready: true},
 		{name: "orphan_after_crash", rules: running + "\n1:\tfrom all lookup 12345", table4: owned4, ready: true},
 		{name: "foreign_route", rules: running, table4: `[{"type":"local","dst":"127.0.0.1","dev":"eth0"},{"dst":"default","gateway":"192.0.2.9","dev":"eth0"}]`, extra: "1: from all lookup 3986793517"},
@@ -80,6 +82,9 @@ func TestRunningSingBoxPolicyRules(t *testing.T) {
 		{name: "selector_at_priority_1", rules: running + "\n1:\tfrom 192.0.2.7 lookup 3986793517", table4: owned4, extra: "1: from 192.0.2.7 lookup 3986793517"},
 		{name: "main_at_priority_1", rules: running + "\n1:\tfrom all lookup 254", table4: owned4, extra: "1: from all lookup 254"},
 		{name: "foreign_fallback_mark", rules: running + "\n32768:\tnot from all fwmark 0x99 lookup 2022", table4: owned4, extra: "32768: not from all fwmark 0x99 lookup 2022"},
+		{name: "foreign_masked_mark", rules: masked + "\n32768:\tnot from all fwmark 0x99/0xff lookup 2022", table4: owned4, extra: "32768: not from all fwmark 0x99/0xff lookup 2022"},
+		{name: "partial_fallback_mask", rules: masked + "\n32768:\tnot from all fwmark 0x2024/0x2000 lookup 2022", table4: owned4, extra: "32768: not from all fwmark 0x2024/0x2000 lookup 2022"},
+		{name: "masked_foreign_table", rules: masked + "\n32768:\tnot from all fwmark 0x2024/0x2025 lookup 200", table4: owned4, extra: "32768: not from all fwmark 0x2024/0x2025 lookup 200"},
 		{name: "foreign_rule", rules: running + "\n1000:\tfrom 192.0.2.0/24 lookup 200", table4: owned4, extra: "1000: from 192.0.2.0/24 lookup 200"},
 	}
 	for _, tc := range cases {

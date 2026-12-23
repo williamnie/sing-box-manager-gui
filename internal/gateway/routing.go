@@ -131,7 +131,23 @@ func supportedPolicyRule(line string, applied bool) bool {
 		}
 	}
 	// 只在已有本实例归属时容许 sing-box 的固定自动规则区间和 fallback。
-	return applied && (priority >= 9000 && priority < 9020 || priority == 32768 && (hasPair(line, "lookup", "main") || strings.Join(fields[1:], " ") == "not from all fwmark 0x2024 lookup 2022"))
+	return applied && (priority >= 9000 && priority < 9020 || priority == 32768 && (hasPair(line, "lookup", "main") || redirectFallbackRule(fields[1:])))
+}
+
+// redirectFallbackRule 识别 auto_redirect 的兜底规则。sing-box 1.14.5 起 mark 附带掩码
+// （默认 0x2024/0x2025）；掩码须覆盖 mark 的全部位，其余字段须完整匹配。
+func redirectFallbackRule(fields []string) bool {
+	if len(fields) != 7 {
+		return false
+	}
+	mark, mask, masked := strings.Cut(fields[4], "/")
+	if masked {
+		bits, e := strconv.ParseUint(mask, 0, 32)
+		if e != nil || bits&0x2024 != 0x2024 {
+			return false
+		}
+	}
+	return mark == "0x2024" && strings.Join(fields[:4], " ") == "not from all fwmark" && fields[5] == "lookup" && fields[6] == "2022"
 }
 
 // redirectRuleTable 识别 sing-tun auto_redirect 的优先级 1 规则；表号每次启动随机生成。
