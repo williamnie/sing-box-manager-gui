@@ -152,7 +152,15 @@ export interface GatewayConfig {
   dhcp: { enabled: boolean; range_start: string; range_end: string; lease_time: string; reservations: DHCPReservation[] };
 }
 
+export interface BootRecoveryStatus {
+  mode: 'desktop' | 'full' | 'dns';
+  enabled: boolean;
+  paused: boolean;
+  error?: string;
+}
+
 export interface ServiceStatus {
+  boot_recovery?: BootRecoveryStatus;
   running: boolean;
   pid: number;
   version: string;

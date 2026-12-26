@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -316,5 +317,131 @@ func TestResumeDNSAfterPowerLoss(t *testing.T) {
 	}
 	if _, err := m.Rollback(ctx); err != nil || r.sysctls["net/ipv4/conf/eth0/rp_filter"] != "1" {
 		t.Fatal("wrong baseline", err)
+	}
+}
+
+func TestResumeFullAfterPowerLoss(t *testing.T) {
+	ctx := context.Background()
+	m, r, c := autoIPv6Fixture(t)
+	c.NAT = true
+	c.DHCP = DHCPConfig{Enabled: true, RangeStart: "192.0.2.200", RangeEnd: "192.0.2.210"}
+	if _, err := m.Apply(ctx, "gateway", c); err != nil {
+		t.Fatal(err)
+	}
+	previous, err := m.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.nft, r.dhcpActive = "", false
+	r.sysctls["net.ipv4.ip_forward"] = "0"
+	r.sysctls["net.ipv4.conf.all.rp_filter"] = "2"
+	setIPv6Network(r, "2001:db8:2::")
+	m.ReadBootID = func() (string, error) { return "new-boot", nil }
+	before := r.mutations
+	if _, err := m.ResumeDNS(ctx, c); err == nil || r.mutations != before {
+		t.Fatal("DNS endpoint accepted full gateway")
+	}
+	socket := filepath.Join(t.TempDir(), "g.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: Handler(m)}
+	defer server.Close()
+	go server.Serve(listener)
+	client := NewClient(socket)
+	result, err := client.ResumeFull(ctx, c)
+	if err != nil || !result.Applied || result.RecoveryRequired || result.Drift || result.ConfigDigest != previous.Active.Plan.ConfigDigest {
+		t.Fatalf("resume: %+v %v", result, err)
+	}
+	result, err = client.Status(ctx)
+	if err != nil || !r.dhcpActive || r.sysctls["net.ipv4.ip_forward"] != "1" || !strings.Contains(r.nft, "masquerade") ||
+		result.IPv6 == nil || len(result.IPv6.Prefixes) != 1 || result.IPv6.Prefixes[0] != "2001:db8:2::/64" {
+		t.Fatalf("incomplete resume: %+v, nft=%s", result, r.nft)
+	}
+	archives, _ := filepath.Glob(filepath.Join(m.StateDir, "state-previous-boot-*.json"))
+	if len(archives) != 1 {
+		t.Fatal("missing archive")
+	}
+	before = r.mutations
+	if _, err = client.ResumeFull(ctx, c); err == nil || r.mutations != before {
+		t.Fatal("repeated resume")
+	}
+	if _, err = m.Rollback(ctx); err != nil || r.dhcpActive || r.nft != "" || r.sysctls["net.ipv4.ip_forward"] != "0" || r.sysctls["net.ipv4.conf.all.rp_filter"] != "2" {
+		t.Fatal("did not restore this boot's baseline", err)
+	}
+}
+
+func TestResumeFullRefusesUnsafeState(t *testing.T) {
+	for _, name := range []string{"same boot", "unknown boot", "pending", "changed topology", "disabled", "permission", "foreign nft", "old TUN", "dhcp active", "dhcp edited", "listener", "wrong route", "network delayed", "dns"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			m, r, c := fixture(t)
+			c.NAT = true
+			c.DHCP = DHCPConfig{Enabled: true, RangeStart: "192.0.2.200", RangeEnd: "192.0.2.210"}
+			if name == "dns" {
+				m, r, c = dnsFixture(t)
+			}
+			if _, err := m.Apply(ctx, "gateway", c); err != nil {
+				t.Fatal(err)
+			}
+			r.nft, r.dhcpActive, r.dnsRoutes, r.dnsRules = "", false, "", ""
+			if name != "same boot" {
+				m.ReadBootID = func() (string, error) { return "new-boot", nil }
+			}
+			switch name {
+			case "unknown boot":
+				m.ReadBootID = func() (string, error) { return "", errors.New("unavailable") }
+			case "pending":
+				s, err := m.load()
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.Pending = &transaction{}
+				if err = m.save(s); err != nil {
+					t.Fatal(err)
+				}
+			case "changed topology":
+				c.NAT = false
+			case "disabled":
+				c.Enabled = false
+			case "permission":
+				m.Policy.AllowNAT = false
+			case "foreign nft":
+				r.nft = "external table"
+			case "old TUN":
+				r.ipRules = "9000: from all fwmark 0x2024 goto 9002"
+			case "dhcp active":
+				r.dhcpActive = true
+			case "dhcp edited":
+				if err := os.WriteFile(filepath.Join(m.StateDir, "dnsmasq.conf"), []byte("edited"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "listener":
+				r.listeners = "udp UNCONN 0 0 0.0.0.0:53 0.0.0.0:*"
+			case "wrong route":
+				r.defaultRoutes = `[{"dst":"default","gateway":"192.0.2.9","dev":"eth0"}]`
+			case "network delayed":
+				r.addresses = "[]"
+			}
+			before := r.mutations
+			status, err := m.ResumeFull(ctx, c)
+			if err == nil || r.mutations != before {
+				t.Fatalf("unsafe resume: %+v %v", status, err)
+			}
+			st, err := m.load()
+			if err != nil || st.Active == nil || st.BootID != "test-boot-one" || (st.Pending != nil) != (name == "pending") {
+				t.Fatal("lost previous state", err)
+			}
+			if name == "network delayed" {
+				if !status.Rebooted || !findingCode(status.Findings, "lan_address") {
+					t.Fatal("missing network reason", status)
+				}
+				r.addresses = ""
+				if status, err = m.ResumeFull(ctx, c); err != nil || !status.Applied {
+					t.Fatal("could not retry after network ready", err)
+				}
+			}
+		})
 	}
 }

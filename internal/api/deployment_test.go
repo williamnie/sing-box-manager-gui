@@ -43,7 +43,8 @@ func (p *fakeProcess) SetConfigPath(s string) { p.path = s }
 type fakeGateway struct {
 	rebooted                  bool
 	waitNetwork               bool
-	resumes                   int
+	resumeFailure             *gateway.Finding
+	resumes, fullResumes      int
 	restoreUpdateFirst        bool
 	statusCalls               atomic.Int32
 	ipv6                      *gateway.IPv6Status
@@ -283,6 +284,18 @@ func TestGatewayRecoverySurvivesCanceledRequest(t *testing.T) {
 
 func (g *fakeGateway) ResumeDNS(ctx context.Context, c gateway.Config) (gateway.Status, error) {
 	g.resumes++
+	return g.resume(ctx, c)
+}
+
+func (g *fakeGateway) ResumeFull(ctx context.Context, c gateway.Config) (gateway.Status, error) {
+	g.fullResumes++
+	return g.resume(ctx, c)
+}
+
+func (g *fakeGateway) resume(ctx context.Context, c gateway.Config) (gateway.Status, error) {
+	if g.resumeFailure != nil {
+		return gateway.Status{Rebooted: true, RecoveryRequired: true, Findings: []gateway.Finding{*g.resumeFailure}}, errors.New("preflight failed")
+	}
 	if g.waitNetwork {
 		g.waitNetwork = false
 		return gateway.Status{Rebooted: true, RecoveryRequired: true, Findings: []gateway.Finding{{Severity: "error", Code: "lan_address"}}}, errors.New("network unavailable")

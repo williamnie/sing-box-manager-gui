@@ -64,7 +64,7 @@ func TestDNSBootRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			if name == "network delayed" {
-				if err = s.resumeDNS(context.Background(), 0); err != nil || g.resumes != 2 {
+				if err = s.recoverBoot(context.Background(), false, 0); err != nil || g.resumes != 2 {
 					t.Fatal("retry", err)
 				}
 			} else {

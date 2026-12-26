@@ -40,6 +40,7 @@ import type { Settings as SettingsType, HostEntry } from '../store';
 import { daemonApi, kernelApi, settingsApi } from '../api';
 import { toast } from '../components/Toast';
 import ConfirmModal from '../components/ConfirmModal';
+import BootRecovery from '../components/BootRecovery';
 import PanelPreferences from '../components/PanelPreferences';
 import PasswordSettings from '../components/PasswordSettings';
 import UpdatePanel from '../components/UpdatePanel';
@@ -74,7 +75,7 @@ interface GithubRelease {
 }
 
 export default function Settings() {
-  const { settings, fetchSettings, updateSettings } = useStore();
+  const { settings, fetchSettings, updateSettings, serviceStatus, fetchServiceStatus } = useStore();
   const [formData, setFormData] = useState<SettingsType | null>(null);
   const [daemonStatus, setDaemonStatus] = useState<{ installed: boolean; running: boolean; supported: boolean } | null>(null);
 
@@ -101,10 +102,11 @@ export default function Settings() {
 
   useEffect(() => {
     fetchSettings();
+    fetchServiceStatus();
     fetchDaemonStatus();
     fetchKernelInfo();
     fetchSystemHosts();
-  }, [fetchSettings]);
+  }, [fetchSettings, fetchServiceStatus]);
 
   useEffect(() => {
     if (settings) {
@@ -1043,6 +1045,11 @@ export default function Settings() {
               )}
             </div>
           </div>
+          {serviceStatus?.boot_recovery?.mode === 'desktop' && (
+            <div className="px-4 pb-4">
+              <BootRecovery status={serviceStatus.boot_recovery} refresh={fetchServiceStatus} />
+            </div>
+          )}
         </div>
       )}
 

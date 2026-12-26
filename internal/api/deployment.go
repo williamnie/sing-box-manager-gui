@@ -290,16 +290,9 @@ func (s *Server) restoreGateway(ctx context.Context, backup gatewayBackup) error
 			return err
 		}
 	}
-	status, err := s.gateway.Rollback(ctx)
+	status, err := s.rollbackGatewayResources(ctx)
 	if err != nil {
 		return err
-	}
-	// 第一次可能只补偿未完成的动态更新；界面的“恢复网关”还须撤回活动保护。
-	if status.Applied && !status.Drift && !status.RecoveryRequired {
-		status, err = s.gateway.Rollback(ctx)
-		if err != nil {
-			return err
-		}
 	}
 	if status.Applied || status.Drift || status.RecoveryRequired {
 		return fmt.Errorf("网关恢复尚未完成，保留恢复点，请核对辅助服务状态")
@@ -315,6 +308,13 @@ func (s *Server) restoreGateway(ctx context.Context, backup gatewayBackup) error
 	if err != nil {
 		return err
 	}
+	// 重新启用完整网关时需重新选择开机恢复，不跨接管周期继承授权。
+	if record := s.readBootRecord(s.store.GetSettings()); record.Mode == "full" && record.Enabled {
+		if err = s.saveBootRecord(bootRecord{}); err != nil {
+			return err
+		}
+	}
+	s.bootWarning.Store(nil)
 	backup.Settings.Gateway.Enabled = false
 	backup.Settings.AutoApply = false
 	if err = s.store.UpdateSettings(backup.Settings); err != nil {
@@ -333,6 +333,25 @@ func (s *Server) restoreGateway(ctx context.Context, backup gatewayBackup) error
 	}
 	return errors.Join(errs...)
 }
+
+func (s *Server) rollbackGatewayResources(ctx context.Context) (gateway.Status, error) {
+	status, err := s.gateway.Rollback(ctx)
+	// 第一次可能只补偿未完成的动态 IPv6 更新，还须撤回活动保护。
+	if err == nil && status.Applied && !status.Drift && !status.RecoveryRequired {
+		return s.gateway.Rollback(ctx)
+	}
+	return status, err
+}
+
+func (s *Server) readGatewayBackup() (gatewayBackup, error) {
+	data, err := os.ReadFile(filepath.Join(s.store.GetDataDir(), "gateway-before.json"))
+	var backup gatewayBackup
+	if err != nil || json.Unmarshal(data, &backup) != nil || backup.Settings == nil {
+		return gatewayBackup{}, fmt.Errorf("没有可用的网关恢复点")
+	}
+	return backup, nil
+}
+
 func (s *Server) gatewayRollback(c *gin.Context) {
 	s.operationMu.Lock()
 	defer s.operationMu.Unlock()
@@ -340,9 +359,8 @@ func (s *Server) gatewayRollback(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "仅 Linux 支持网关恢复"})
 		return
 	}
-	data, err := os.ReadFile(filepath.Join(s.store.GetDataDir(), "gateway-before.json"))
-	var backup gatewayBackup
-	if err != nil || json.Unmarshal(data, &backup) != nil || backup.Settings == nil {
+	backup, err := s.readGatewayBackup()
+	if err != nil {
 		c.JSON(400, gin.H{"error": "没有可用的网关恢复点"})
 		return
 	}
@@ -358,9 +376,8 @@ func (s *Server) gatewayRollback(c *gin.Context) {
 // 显式停止 DNS 旁路同时恢复自有系统资源；不会启动恢复点里的旧进程。
 // 非预期崩溃仍保留归属记录，恢复或重新启用前由 helper 检查实际状态。
 func (s *Server) stopDNSBypass(c *gin.Context) {
-	data, err := os.ReadFile(filepath.Join(s.store.GetDataDir(), "gateway-before.json"))
-	var backup gatewayBackup
-	if err != nil || json.Unmarshal(data, &backup) != nil || backup.Settings == nil {
+	backup, err := s.readGatewayBackup()
+	if err != nil {
 		c.JSON(409, gin.H{"error": "缺少 DNS 旁路恢复点，请先检查系统资源状态"})
 		return
 	}
@@ -407,7 +424,7 @@ func (s *Server) gatewayStatus(c *gin.Context) {
 	if settings.DeploymentRole == "gateway" && gateway.Normalize(settings.Gateway).AccessMode == "dns" {
 		warnings = append(warnings, builder.DNSBypassWarnings(settings.Gateway))
 	}
-	c.JSON(200, gin.H{"data": gin.H{"platform": s.platform, "role": settings.DeploymentRole, "access_mode": gateway.Normalize(settings.Gateway).AccessMode, "enabled": enabled, "configured_enabled": settings.Gateway.Enabled, "helper": helper, "devices": devicePolicySummary(settings), "warnings": warnings}})
+	c.JSON(200, gin.H{"data": gin.H{"platform": s.platform, "role": settings.DeploymentRole, "access_mode": gateway.Normalize(settings.Gateway).AccessMode, "enabled": enabled, "configured_enabled": settings.Gateway.Enabled, "boot_recovery": s.bootStatus(settings), "helper": helper, "devices": devicePolicySummary(settings), "warnings": warnings}})
 }
 
 func devicePolicySummary(settings *storage.Settings) []gin.H {

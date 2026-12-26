@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { BootNotice } from '../components/BootRecovery';
 import RuntimeOverview from '../components/RuntimeOverview';
 import { Button, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Tooltip } from '@nextui-org/react';
 import { Play, Square, RefreshCw, HardDrive, Wifi, Info, Activity, Terminal, ArrowUpRight, Zap, Cpu } from 'lucide-react';
@@ -107,6 +108,7 @@ export default function Dashboard() {
         </div>
       </div>
 
+      <BootNotice status={serviceStatus?.boot_recovery} />
       <RuntimeOverview />
 
       {/* 部署说明提示 */}

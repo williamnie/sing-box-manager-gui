@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Checkbox, Input, Switch, Tab, Tabs } from '@nextui-org/react';
 import { AppSelect, SelectItem } from '../components/AppSelect';
+import BootRecovery from '../components/BootRecovery';
 import GatewayClients from '../components/GatewayClients';
 import { Plus, Trash2 } from 'lucide-react';
 import { errorMessage, gatewayApi, settingsApi } from '../api';
 import { useStore } from '../store';
-import type { DevicePolicy, GatewayConfig, Settings } from '../store';
+import type { BootRecoveryStatus, DevicePolicy, GatewayConfig, Settings } from '../store';
 import { toast } from '../components/Toast';
 import ConfirmModal from '../components/ConfirmModal';
 import ListInput from '../components/ListInput';
@@ -20,6 +21,7 @@ const defaultGateway: GatewayConfig = {
   dhcp: { enabled: false, range_start: '', range_end: '', lease_time: '12h', reservations: [] },
 };
 interface GatewayStatus {
+  boot_recovery?: BootRecoveryStatus;
   platform: string; role: string; access_mode?: 'full' | 'dns'; enabled: boolean;
   helper?: { ipv6?: { prefixes: string[]; generation: number; updated_at: string; error?: string } };
   warnings: string[];
@@ -256,6 +258,10 @@ export default function Gateway() {
           )}
 
           <p className="text-[11px] text-zinc-500">{t('单机模式保留 mixed / TUN 配置，不执行 Linux 家庭接管操作。保存、预览、检查不会启用接管；只有确认应用后才改变系统。')}</p>
+
+          {status?.boot_recovery && status.boot_recovery.mode === (gatewayRole ? gateway.access_mode : 'desktop') && (linux || !gatewayRole) && (
+            <BootRecovery status={status.boot_recovery} gatewayActive={status.enabled} disabled={!!busy} refresh={refreshStatus} />
+          )}
 
           {status?.enabled && (
             <div className="p-3 rounded-[3px] bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-300 text-xs">

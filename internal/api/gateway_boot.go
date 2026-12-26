@@ -7,25 +7,13 @@ import (
 
 	"github.com/xiaobei/singbox-manager/internal/gateway"
 	"github.com/xiaobei/singbox-manager/internal/logger"
+	"github.com/xiaobei/singbox-manager/internal/storage"
 )
 
-// RecoverStartup 在调度和监听之前执行。跨启动回滚未确认变更时保持核心停止。
-func (s *Server) RecoverStartup(ctx context.Context) {
-	blocked := s.agentWriteBlocked()
-	s.RecoverAgentOperations()
-	if blocked || s.agentWriteBlocked() {
-		return
-	}
-	if err := s.resumeDNS(ctx, 2*time.Second); err != nil {
-		logger.Printf("DNS 旁路自动恢复失败，请在部署与设备检查网关：%v", logger.Redact(err.Error()))
-	}
-}
-
-func (s *Server) resumeDNS(ctx context.Context, delay time.Duration) error {
-	settings := s.store.GetSettings()
+func (s *Server) resumeGateway(ctx context.Context, settings *storage.Settings, topology string, delay time.Duration) error {
 	c := gateway.Normalize(settings.Gateway)
-	if s.platform != "linux" || settings.DeploymentRole != "gateway" || !c.Enabled || c.AccessMode != "dns" || s.processManager.IsRunning() {
-		return nil
+	if s.platform != "linux" || settings.DeploymentRole != "gateway" || !c.Enabled {
+		return fmt.Errorf("仅支持恢复已启用的 Linux 网关")
 	}
 	plan, err := gateway.Preview("gateway", c)
 	if err != nil {
@@ -33,6 +21,16 @@ func (s *Server) resumeDNS(ctx context.Context, delay time.Duration) error {
 	}
 	if err = s.checkGatewayRecord(settings); err != nil {
 		return err
+	}
+	resume := s.gateway.ResumeDNS
+	if c.AccessMode == "full" {
+		if topology != plan.ConfigDigest {
+			return fmt.Errorf("完整网关拓扑与开启自动恢复时不一致")
+		}
+		if _, err = s.readGatewayBackup(); err != nil {
+			return err
+		}
+		resume = s.gateway.ResumeFull
 	}
 	checked := false
 	// 只重试辅助服务连接与写入前的网络检查，绝不重复提交结果未知的事务。
@@ -50,6 +48,9 @@ func (s *Server) resumeDNS(ctx context.Context, delay time.Duration) error {
 			continue
 		}
 		if !status.Rebooted {
+			if status.RecoveryRequired || status.Drift || c.AccessMode == "full" {
+				return gatewayFailure(status, fmt.Errorf("辅助服务未确认主机重启，请手动检查"))
+			}
 			return nil
 		}
 		if status.ConfigDigest != plan.ConfigDigest || status.Drift || status.Applied || !status.RecoveryRequired {
@@ -57,45 +58,46 @@ func (s *Server) resumeDNS(ctx context.Context, delay time.Duration) error {
 		}
 		// 直接启动已应用文件，避免将保存但未应用的策略带入本次启动。
 		if !checked {
-			raw, exists, readErr := s.readAppliedConfig()
-			if readErr != nil || !exists {
-				return fmt.Errorf("无法读取已应用的核心配置")
-			}
-			if err = s.processManager.CheckConfig(raw); err != nil {
+			if err = s.checkBootConfig(settings); err != nil {
 				return err
 			}
 			checked = true
 		}
-		result, resumeErr := s.gateway.ResumeDNS(ctx, c)
+		result, resumeErr := resume(ctx, c)
 		if resumeErr != nil {
-			err = gatewayFailure(result, resumeErr)
+			err = resumeErr
+			for _, f := range result.Findings {
+				if f.Severity == "error" && f.Message != "" {
+					err = fmt.Errorf("%w\n%s", err, f.Message)
+				}
+			}
 			if result.Rebooted && networkPending(result.Findings) {
 				continue
 			}
 			// 响应丢失时，只有本次启动已完整接管同一拓扑才继续。
-			if result.Rebooted || ctx.Err() != nil {
+			if result.Rebooted {
 				return err
 			}
-			result, statusErr = s.gateway.Status(ctx)
+			// 管理器收到停止信号时仍须核对结果，确认本次接管后才能安全撤回。
+			verify, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			result, statusErr = s.gateway.Status(verify)
+			cancel()
 			if statusErr != nil || !result.Applied {
 				return err
 			}
 		}
 		if !result.Applied || result.Rebooted || result.Drift || result.RecoveryRequired || result.ConfigDigest != plan.ConfigDigest {
-			return gatewayFailure(result, fmt.Errorf("辅助服务未确认 DNS 旁路已恢复"))
+			return gatewayFailure(result, fmt.Errorf("辅助服务未确认接管已恢复"))
 		}
-		return s.startResumedDNS(ctx)
+		return s.startResumedGateway(ctx)
 	}
 	return err
 }
 
-func (s *Server) startResumedDNS(ctx context.Context) error {
-	var err error
-	if err = ctx.Err(); err == nil {
-		err = s.processManager.Start()
-	}
+func (s *Server) startResumedGateway(ctx context.Context) error {
+	err := s.startBootCore(ctx)
 	if err == nil {
-		logger.Printf("主机重启后已恢复 DNS 旁路并启动核心")
+		logger.Printf("主机重启后已恢复接管并启动核心")
 		return nil
 	}
 	// Start 已做健康检查和失败停机。仅撤回本次接管，保留原恢复点和用户配置。
@@ -104,7 +106,7 @@ func (s *Server) startResumedDNS(ctx context.Context) error {
 	}
 	cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	after, rollbackErr := s.gateway.Rollback(cleanup)
+	after, rollbackErr := s.rollbackGatewayResources(cleanup)
 	if rollbackErr != nil || after.Applied || after.RecoveryRequired || after.Drift {
 		return fmt.Errorf("核心启动失败：%w，网关撤回未完成：%v", err, rollbackErr)
 	}
@@ -117,7 +119,7 @@ func networkPending(findings []gateway.Finding) bool {
 			continue
 		}
 		switch f.Code {
-		case "lan_address", "uplink", "default_route_missing", "return_route":
+		case "lan_address", "lan_ipv6_prefix", "uplink", "default_route_missing", "return_route":
 		default:
 			return false
 		}

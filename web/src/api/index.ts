@@ -123,6 +123,7 @@ export const configApi = {
 // 服务 API
 export const serviceApi = {
   status: () => api.get('/service/status'),
+  bootRecovery: (mode: 'desktop' | 'full', enabled: boolean) => api.put('/service/boot-recovery', { mode, enabled }),
   start: () => api.post('/service/start'),
   stop: () => api.post('/service/stop'),
   restart: () => api.post('/service/restart'),

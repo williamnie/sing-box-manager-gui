@@ -187,9 +187,17 @@ func (m *Manager) previousBootConflicts(ctx context.Context, s state) ([]Finding
 	return findings, nil
 }
 
-// ResumeDNS 仅续用上次已提交的 DNS 旁路。先以空归属检查本次启动，
-// 网络尚未就绪时保留旧记录，归档、重新接管全程串行。
+// 两个入口各自限定接入方式，旧版 /resume-dns 不接受完整网关。
 func (m *Manager) ResumeDNS(ctx context.Context, c Config) (Status, error) {
+	return m.resume(ctx, c, "dns")
+}
+
+func (m *Manager) ResumeFull(ctx context.Context, c Config) (Status, error) {
+	return m.resume(ctx, c, "full")
+}
+
+// 以空归属重新授权、预检并采集本次启动的基线。检查失败保留旧记录。
+func (m *Manager) resume(ctx context.Context, c Config, mode string) (Status, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s, err := m.load()
@@ -198,16 +206,23 @@ func (m *Manager) ResumeDNS(ctx context.Context, c Config) (Status, error) {
 	}
 	_, rebooted, _ := m.bootBoundary(s)
 	c = Normalize(c)
-	if !rebooted || s.Active == nil || s.Pending != nil || !c.Enabled || c.AccessMode != "dns" ||
-		s.Active.Plan.ConfigDigest != configDigest(c) {
-		return Status{}, fmt.Errorf("仅允许恢复上次启动已提交且拓扑一致的 DNS 旁路，请核对启动记录和未完成事务")
+	if !rebooted || s.Active == nil || s.Pending != nil || !c.Enabled || c.AccessMode != mode ||
+		Normalize(s.Active.Plan.Config).AccessMode != mode || s.Active.Plan.ConfigDigest != configDigest(c) {
+		return Status{}, fmt.Errorf("仅允许恢复上次启动已提交且拓扑一致的接管，请核对启动记录和未完成事务")
 	}
 	check, err := m.checkState(ctx, "gateway", c, state{})
 	if err != nil {
 		return Status{Rebooted: true, RecoveryRequired: true}, err
 	}
 	if !check.Ready {
-		return Status{Rebooted: true, RecoveryRequired: true, Findings: check.Findings}, fmt.Errorf("DNS 旁路启动检查未通过")
+		return Status{Rebooted: true, RecoveryRequired: true, Findings: check.Findings}, fmt.Errorf("网关启动检查未通过")
+	}
+	if c.DHCP.Enabled {
+		// 与运行态不同，专用 DHCP 配置会跨启动保留，不覆盖停机期间的外部修改。
+		raw, err := os.ReadFile(filepath.Join(m.StateDir, "dnsmasq.conf"))
+		if err != nil || string(raw) != s.Active.Current.DHCP {
+			return Status{}, fmt.Errorf("专用 DHCP 配置缺失或已被修改，请手动核对")
+		}
 	}
 	// 不先清空旧状态。applyPlan 的第一笔持久化直接用本次启动的事务替换旧记录。
 	result, err := m.archivePreviousBoot(ctx, s, Status{Rebooted: true, RecoveryRequired: true})

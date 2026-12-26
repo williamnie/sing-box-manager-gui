@@ -71,6 +71,10 @@ func Handler(m *Manager) http.Handler {
 			var v Status
 			v, e = m.ResumeDNS(ctx, req.Config)
 			result.Status = &v
+		case "/resume-full":
+			var v Status
+			v, e = m.ResumeFull(ctx, req.Config)
+			result.Status = &v
 		case "/restart-manager":
 			var v Status
 			v, e = m.RestartManager(ctx)
@@ -235,7 +239,18 @@ func (c *Client) RestartManager(ctx context.Context) (Status, error) {
 }
 
 func (c *Client) ResumeDNS(ctx context.Context, config Config) (Status, error) {
-	r, err := c.call(ctx, "/resume-dns", "gateway", config)
+	return c.resume(ctx, "/resume-dns", config)
+}
+
+func (c *Client) ResumeFull(ctx context.Context, config Config) (Status, error) {
+	return c.resume(ctx, "/resume-full", config)
+}
+
+func (c *Client) resume(ctx context.Context, path string, config Config) (Status, error) {
+	r, err := c.call(ctx, path, "gateway", config)
+	if path == "/resume-full" && r.Error == "未知操作" {
+		return Status{}, fmt.Errorf("请将 sbm-gateway 升级至支持完整网关开机恢复的版本")
+	}
 	if r.Status != nil {
 		return *r.Status, err
 	}
