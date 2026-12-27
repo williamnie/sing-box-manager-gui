@@ -15,11 +15,13 @@ import (
 )
 
 type fakeProcess struct {
-	path      string
-	running   bool
-	failStart bool
-	applies   int
-	checks    int
+	path        string
+	running     bool
+	failStart   bool
+	applies     int
+	checks      int
+	bootStopErr error
+	bootStops   int
 }
 
 func (p *fakeProcess) ApplyConfig(b []byte) error { p.applies++; return os.WriteFile(p.path, b, 0600) }
@@ -32,6 +34,13 @@ func (p *fakeProcess) PrepareBoot(ctx context.Context, raw []byte) (func() error
 		}
 		return p.Start()
 	}, p.CheckConfig(raw)
+}
+func (p *fakeProcess) StopForGatewayBoot(context.Context, []byte) error {
+	if p.bootStopErr != nil {
+		return p.bootStopErr
+	}
+	p.bootStops++
+	return p.Stop()
 }
 func (p *fakeProcess) Start() error {
 	if p.failStart {

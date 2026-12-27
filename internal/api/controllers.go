@@ -10,6 +10,7 @@ type processController interface {
 	ApplyConfig([]byte) error
 	CheckConfig([]byte) error
 	PrepareBoot(context.Context, []byte) (func() error, error)
+	StopForGatewayBoot(context.Context, []byte) error
 	Version() (string, error)
 	Start() error
 	Stop() error

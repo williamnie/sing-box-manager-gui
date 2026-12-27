@@ -34,7 +34,10 @@ export default function BootRecovery({ status, disabled, gatewayActive, refresh 
     if (mode === 'dns') return;
     setSaving(true);
     try {
-      await serviceApi.bootRecovery(mode, value);
+      const response = await serviceApi.bootRecovery(mode, value);
+      if (response.data?.data?.mode !== mode || response.data.data.enabled !== value) {
+        throw new Error(t('管理器没有确认开关状态，请核对运行版本并刷新页面'));
+      }
       await refresh();
     } catch (cause) {
       toast.error(errorMessage(cause));

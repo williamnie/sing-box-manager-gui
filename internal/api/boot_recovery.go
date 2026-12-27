@@ -181,7 +181,7 @@ func (s *Server) recoverBoot(ctx context.Context, blocked bool, delay time.Durat
 	if record.BootID == current {
 		return nil
 	}
-	if s.processManager.IsRunning() {
+	if record.Mode == "desktop" && s.processManager.IsRunning() {
 		// 外部已启动本实例，记下本次开机，避免它退出后因管理器重启再次拉起。
 		record.BootID, record.Error = current, ""
 		return s.saveBootRecord(record)
@@ -220,7 +220,19 @@ func (s *Server) prepareBootCore(ctx context.Context, settings *storage.Settings
 	if bootMode(settings) != "dns" && !matchesBootMode(raw, settings) {
 		return nil, errors.New("开机恢复模式与已应用的配置不匹配")
 	}
-	return s.processManager.PrepareBoot(ctx, raw)
+	start, err := s.processManager.PrepareBoot(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	// 完整网关的旧接管记录、恢复点及启动身份已由 resumeGateway 核实。
+	// 提前启动的受管 TUN 会占用策略路由，先释放它，再让 helper 完整预检。
+	if bootMode(settings) == "full" && s.processManager.IsRunning() {
+		if err := s.processManager.StopForGatewayBoot(ctx, raw); err != nil {
+			return nil, err
+		}
+		logger.Printf("已停止提前运行的受管核心，正在重新检查完整网关")
+	}
+	return start, nil
 }
 
 // 只核对接管相关字段。不能用当前草案重建配置，否则会把未应用的更改带入启动。

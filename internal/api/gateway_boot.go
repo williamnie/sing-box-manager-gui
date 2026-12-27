@@ -48,6 +48,9 @@ func (s *Server) resumeGateway(ctx context.Context, settings *storage.Settings, 
 			continue
 		}
 		if !status.Rebooted {
+			if status.Applied && !status.Drift && !status.RecoveryRequired && status.ConfigDigest == plan.ConfigDigest && s.processManager.IsRunning() {
+				return nil
+			}
 			if status.RecoveryRequired || status.Drift || c.AccessMode == "full" {
 				return gatewayFailure(status, fmt.Errorf("辅助服务未确认主机重启，请手动检查"))
 			}

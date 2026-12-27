@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,6 +12,26 @@ import (
 
 	"github.com/xiaobei/singbox-manager/internal/logger"
 )
+
+// StopForGatewayBoot 只在完整网关跨启动恢复时使用。旧 PID 记录没有启动摘要，
+// 或当前进程、磁盘文件与刚校验的配置不符时，一律留给管理员处理。
+func (pm *ProcessManager) StopForGatewayBoot(ctx context.Context, checked []byte) error {
+	pm.opMu.Lock()
+	defer pm.opMu.Unlock()
+	id := pm.currentIdentity()
+	hash := sha256.Sum256(checked)
+	if !pm.expected(id) || !pm.matches(id) || id.ConfigHash != hex.EncodeToString(hash[:]) {
+		return errors.New("无法确认运行中的核心属于本次网关配置，已保留进程，请手动核对")
+	}
+	raw, err := os.ReadFile(pm.configPath)
+	if err != nil || !bytes.Equal(raw, checked) {
+		return errors.New("开机检查后核心配置已变化，请重新检查")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return pm.stop()
+}
 
 // PrepareBoot 先校验已应用的配置快照，接管后只允许用同一内核和配置启动。
 // 开机恢复在开放 API 和调度器前执行。网络就绪重试期间不持有进程锁。

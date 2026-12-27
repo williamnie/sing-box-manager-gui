@@ -789,10 +789,8 @@ func (s *Server) startService(c *gin.Context) {
 	s.operationMu.Lock()
 	defer s.operationMu.Unlock()
 	if s.store.GetSettings().DeploymentRole == "gateway" {
-		if err := s.applyManagedConfig(); err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
-			return
-		}
+		s.applyAndStartGateway(c)
+		return
 	}
 	if err := s.processManager.Start(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -824,7 +822,9 @@ func (s *Server) stopService(c *gin.Context) {
 
 func (s *Server) restartService(c *gin.Context) {
 	if s.store.GetSettings().DeploymentRole == "gateway" {
-		s.applyConfig(c)
+		s.operationMu.Lock()
+		defer s.operationMu.Unlock()
+		s.applyAndStartGateway(c)
 		return
 	}
 	if err := s.processManager.Restart(); err != nil {

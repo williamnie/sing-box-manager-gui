@@ -96,3 +96,38 @@ func TestPreparedBootRequiresSameCoreAndConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestStopForGatewayBootRequiresVerifiedRunningConfig(t *testing.T) {
+	for _, name := range []string{"same process", "config changed", "different snapshot", "unknown hash", "canceled"} {
+		t.Run(name, func(t *testing.T) {
+			pm := newHelperManager(t)
+			raw, err := os.ReadFile(pm.configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = pm.Start(); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			switch name {
+			case "config changed":
+				if err = os.WriteFile(pm.configPath, []byte(`{"other":true}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "different snapshot":
+				raw = []byte(`{"unknown":true}`)
+			case "unknown hash":
+				pm.mu.Lock()
+				pm.identity.ConfigHash = ""
+				pm.mu.Unlock()
+			case "canceled":
+				cancel()
+			}
+			err = pm.StopForGatewayBoot(ctx, raw)
+			if (err == nil) != (name == "same process") || pm.IsRunning() == (name == "same process") {
+				t.Fatalf("unexpected stop: %v", err)
+			}
+		})
+	}
+}

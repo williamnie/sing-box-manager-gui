@@ -1167,7 +1167,16 @@ export const en: Record<string, string> = {
   '编辑：创建并校验变更集': 'Edit: create and validate changesets',
   '缺少 DNS 旁路恢复点，请先检查系统资源状态': 'Missing DNS split-routing recovery point; check the system resource state first',
   '网关已启用；仍需用隔离客户端验证 TCP/UDP 和 IPv4/IPv6 路由覆盖': 'Gateway enabled; still verify TCP/UDP and IPv4/IPv6 route coverage from an isolated client',
-  '网关已经启用，策略已校验应用': 'Gateway already enabled; policies validated and applied',
+  '网关已接管，策略已应用，核心正在运行': 'Gateway takeover is active, policies are applied and the core is running',
+  '管理器没有确认开关状态，请核对运行版本并刷新页面': 'The manager did not confirm this setting. Check the running version and reload the page.',
+  '当前核心已停止。确认应用后会启动核心，并解除手动停止造成的开机恢复暂停。': 'The core is stopped. Confirming will start it and resume boot recovery if it was paused by a manual stop.',
+  '读取网关恢复点失败': 'Cannot read the gateway recovery point',
+  '无法确认运行中的核心属于本次网关配置，已保留进程，请手动核对': 'Cannot verify that the running core uses this gateway configuration. The process was left running for manual review.',
+  '已关闭接管。旧配置可能占用网关资源，核心保持停止，请重新检查并启用': 'Takeover disabled. The previous configuration may conflict with gateway resources. The core remains stopped. Check and enable the gateway again.',
+  '受管核心正在运行，但网关接管未生效。若预检提示 TUN 冲突，请先在仪表盘停止服务，再检查并启用网关': 'The managed core is running without an active gateway takeover. If the preflight reports a TUN conflict, stop the service on the dashboard, then check and enable the gateway.',
+  '辅助服务实际应用的网关拓扑与当前设置不一致，请恢复后重新检查': 'The helper topology does not match the saved gateway settings. Restore gateway resources and check again.',
+  '网关未应用、资源存在差异或需要恢复': 'The gateway is inactive, has resource drift or requires recovery',
+  '网关系统保护已应用，但受管内核未运行；流量可能被保护规则拒绝': 'Gateway protection is active but the managed core is stopped. Protection rules may block traffic.',
   '网关服务器': 'Gateway server',
   '网关模式无法识别局域网设备上的进程名。': 'Gateway mode cannot see process names on LAN devices.',
   '网关模式的管理器由系统安装器部署，请使用 install-gateway.sh 升级': 'Use install-gateway.sh to upgrade the manager in gateway mode.',
@@ -1575,6 +1584,9 @@ export const en: Record<string, string> = {
  * and are matched against the rendered message by translateBackend().
  */
 export const backendTemplates: Array<[string, string]> = [
+  ['网关启用前检查未通过：检测到既有 sing-box 自动重定向表，拒绝争抢实例资源', 'Gateway preflight failed. An existing sing-box auto-redirect table was detected.'],
+  ['网关启用前检查未通过：%s', 'Gateway preflight failed: {0}'],
+  ['撤回临时网关恢复点失败，请手动核对：%v', 'Could not discard the temporary gateway recovery point. Check manually: {0}'],
   ['核心仍在运行，保留网关资源等待核对：%w', 'The core is still running. Kept gateway resources for review: {0}'],
   ['核心启动失败：%w，网关撤回未完成：%v', 'Core startup failed: {0}. Gateway rollback is incomplete: {1}'],
   ['核心启动失败，已撤回本次接管：%w', 'Core startup failed. This takeover was rolled back: {0}'],

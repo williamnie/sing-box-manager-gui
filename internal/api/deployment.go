@@ -191,6 +191,13 @@ func (s *Server) gatewayCheck(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	// helper 没有活动记录时，系统环境检查可能通过，但不能据此把已丢失的接管当作生效。
+	if saved := s.store.GetSettings(); result.Ready && saved.Gateway.Enabled {
+		if err := s.requireGatewayState(saved); err != nil {
+			result.Ready = false
+			result.Findings = append(result.Findings, gateway.Finding{Severity: "error", Code: "gateway_state", Message: err.Error()})
+		}
+	}
 	s.checkRuleSets(c.Request.Context(), []byte(candidate), false).addTo(&result)
 	c.JSON(200, gin.H{"data": result})
 }
@@ -199,6 +206,22 @@ type gatewayBackup struct {
 	Settings *storage.Settings `json:"settings"`
 	Config   []byte            `json:"config"`
 	Running  bool              `json:"running"`
+}
+
+// 仅在用户明确要求启动/重启/启用时补启动核心。普通配置发布仍保持停止状态。
+// 调用者持有 operationMu，applyManagedConfig 先核对当前网关接管和拓扑。
+func (s *Server) applyAndStartGateway(c *gin.Context) {
+	if err := s.applyManagedConfig(); err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	if !s.processManager.IsRunning() {
+		if err := s.processManager.Start(); err != nil {
+			c.JSON(500, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	s.serviceStarted(c, "网关已接管，策略已应用，核心正在运行")
 }
 
 func (s *Server) gatewayApply(c *gin.Context) {
@@ -210,11 +233,7 @@ func (s *Server) gatewayApply(c *gin.Context) {
 		return
 	}
 	if settings.Gateway.Enabled {
-		if err := s.applyManagedConfig(); err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(200, gin.H{"message": "网关已经启用，策略已校验应用"})
+		s.applyAndStartGateway(c)
 		return
 	}
 	settings.Gateway = gateway.Normalize(settings.Gateway)
@@ -235,7 +254,7 @@ func (s *Server) gatewayApply(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	if status.Applied || status.RecoveryRequired {
+	if status.Applied || status.RecoveryRequired || status.Drift {
 		c.JSON(409, gin.H{"error": "辅助服务存在活动或未完成事务，请先恢复"})
 		return
 	}
@@ -246,11 +265,19 @@ func (s *Server) gatewayApply(c *gin.Context) {
 	}
 	backup := gatewayBackup{Settings: s.store.GetSettings(), Config: previous, Running: s.processManager.IsRunning()}
 	data, _ := json.Marshal(backup)
-	if err = privateWrite(filepath.Join(s.store.GetDataDir(), "gateway-before.json"), data); err != nil {
+	backupPath := filepath.Join(s.store.GetDataDir(), "gateway-before.json")
+	oldBackup, readErr := os.ReadFile(backupPath)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		c.JSON(500, gin.H{"error": "读取网关恢复点失败"})
+		return
+	}
+	if err = privateWrite(backupPath, data); err != nil {
 		c.JSON(500, gin.H{"error": "保存网关恢复点失败"})
 		return
 	}
-	if _, err = s.gateway.Apply(c.Request.Context(), settings.DeploymentRole, settings.Gateway); err != nil {
+	result, err := s.gateway.Apply(c.Request.Context(), settings.DeploymentRole, settings.Gateway)
+	if err != nil {
+		err = gatewayFailure(result, err)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		observed, statusErr := s.gateway.Status(ctx)
@@ -258,6 +285,20 @@ func (s *Server) gatewayApply(c *gin.Context) {
 			recovery := s.restoreGateway(ctx, backup)
 			c.JSON(500, gin.H{"error": fmt.Sprintf("辅助服务应用响应失败: %v；恢复结果: %v", err, recovery)})
 			return
+		}
+		// 检查和确认之间可能又出现了冲突。确认没有发生接管后，撤销本次临时恢复点，
+		// 避免后续“恢复”误用失败尝试记录下来的运行状态。
+		if !observed.Drift {
+			var undoErr error
+			if readErr == nil {
+				undoErr = privateWrite(backupPath, oldBackup)
+			} else {
+				undoErr = os.Remove(backupPath)
+			}
+			if undoErr != nil {
+				c.JSON(500, gin.H{"error": fmt.Sprintf("撤回临时网关恢复点失败，请手动核对：%v", err)})
+				return
+			}
 		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
@@ -281,6 +322,25 @@ func (s *Server) gatewayApply(c *gin.Context) {
 		return
 	}
 	c.JSON(200, gin.H{"message": "网关已启用；仍需用隔离客户端验证 TCP/UDP 和 IPv4/IPv6 路由覆盖"})
+}
+
+// 老版本恢复点可能包含运行中的 TUN、TProxy 或网关 DNS。撤销接管后只自动重启普通代理。
+func (b gatewayBackup) canRestartProxy() bool {
+	if !b.Running {
+		return false
+	}
+	var config struct {
+		Inbounds []builder.Inbound `json:"inbounds"`
+	}
+	if json.Unmarshal(b.Config, &config) != nil || len(config.Inbounds) == 0 {
+		return false
+	}
+	for _, in := range config.Inbounds {
+		if (in.Type != "mixed" && in.Type != "http" && in.Type != "socks") || in.Tag == "lan-dns" {
+			return false
+		}
+	}
+	return true
 }
 
 // 失败补偿不使用可能已经取消的 HTTP context；恢复失败保留恢复点。
@@ -320,7 +380,7 @@ func (s *Server) restoreGateway(ctx context.Context, backup gatewayBackup) error
 	if err = s.store.UpdateSettings(backup.Settings); err != nil {
 		return err
 	}
-	if backup.Running && len(backup.Config) > 0 {
+	if backup.canRestartProxy() {
 		if err = s.processManager.Start(); err != nil {
 			return err
 		}
@@ -370,7 +430,11 @@ func (s *Server) gatewayRollback(c *gin.Context) {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(200, gin.H{"message": "已恢复启用前配置和系统资源；自动应用已关闭"})
+	response := gin.H{"message": "已恢复启用前配置和系统资源；自动应用已关闭"}
+	if backup.Running && !s.processManager.IsRunning() {
+		response["warning"] = "已关闭接管。旧配置可能占用网关资源，核心保持停止，请重新检查并启用"
+	}
+	c.JSON(200, response)
 }
 
 // 显式停止 DNS 旁路同时恢复自有系统资源；不会启动恢复点里的旧进程。
@@ -394,6 +458,7 @@ func (s *Server) stopDNSBypass(c *gin.Context) {
 }
 func (s *Server) gatewayStatus(c *gin.Context) {
 	settings := s.store.GetSettings()
+	running := s.processManager.IsRunning()
 	var helper any
 	enabled := false
 	warnings := []string{}
@@ -405,14 +470,20 @@ func (s *Server) gatewayStatus(c *gin.Context) {
 			warnings = append(warnings, err.Error())
 		} else {
 			helper = status
-			enabled = settings.Gateway.Enabled && status.Applied && !status.Drift && !status.RecoveryRequired
+			enabled = settings.Gateway.Enabled && status.Applied && !status.Drift && !status.RecoveryRequired && !status.Rebooted
+			if enabled {
+				if err := s.verifyGatewayStatus(settings, status); err != nil {
+					warnings = append(warnings, err.Error())
+					enabled = false
+				}
+			}
 			for _, finding := range status.Findings {
 				warnings = append(warnings, finding.Message)
 			}
 			if status.Drift {
 				warnings = append(warnings, "系统资源与记录存在差异，网关需要恢复或人工核对")
 			}
-			if status.Applied && !s.processManager.IsRunning() {
+			if status.Applied && !running {
 				if gateway.Normalize(settings.Gateway).AccessMode == "dns" {
 					warnings = append(warnings, "DNS 旁路资源仍已应用，但受管内核未运行；LAN DNS 和 FakeIP 连接不可用，请检查并恢复。真实 IP 连接仍走主路由。")
 				} else {
@@ -424,7 +495,14 @@ func (s *Server) gatewayStatus(c *gin.Context) {
 	if settings.DeploymentRole == "gateway" && gateway.Normalize(settings.Gateway).AccessMode == "dns" {
 		warnings = append(warnings, builder.DNSBypassWarnings(settings.Gateway))
 	}
-	c.JSON(200, gin.H{"data": gin.H{"platform": s.platform, "role": settings.DeploymentRole, "access_mode": gateway.Normalize(settings.Gateway).AccessMode, "enabled": enabled, "configured_enabled": settings.Gateway.Enabled, "boot_recovery": s.bootStatus(settings), "helper": helper, "devices": devicePolicySummary(settings), "warnings": warnings}})
+	if settings.DeploymentRole == "gateway" && !enabled && running {
+		warnings = append(warnings, "受管核心正在运行，但网关接管未生效。若预检提示 TUN 冲突，请先在仪表盘停止服务，再检查并启用网关")
+	}
+	c.JSON(200, gin.H{"data": gin.H{
+		"platform": s.platform, "role": settings.DeploymentRole, "access_mode": gateway.Normalize(settings.Gateway).AccessMode,
+		"sbm_version": s.version, "core_running": running, "enabled": enabled, "configured_enabled": settings.Gateway.Enabled,
+		"boot_recovery": s.bootStatus(settings), "helper": helper, "devices": devicePolicySummary(settings), "warnings": warnings,
+	}})
 }
 
 func devicePolicySummary(settings *storage.Settings) []gin.H {
@@ -577,19 +655,23 @@ func (s *Server) requireGatewayState(settings *storage.Settings) error {
 		if err != nil {
 			return fmt.Errorf("网关辅助服务状态不可用: %w", err)
 		}
-		plan, planErr := gateway.Preview("gateway", settings.Gateway)
-		if planErr != nil {
-			return planErr
-		}
-		if status.ConfigDigest != plan.ConfigDigest {
-			return fmt.Errorf("辅助服务实际应用的网关拓扑与当前设置不一致，请恢复后重新检查")
-		}
-		if !status.Applied || status.Drift || status.RecoveryRequired {
-			return gatewayFailure(status, fmt.Errorf("网关未应用、资源存在差异或需要恢复"))
-		}
-		return s.checkGatewayRecord(settings)
+		return s.verifyGatewayStatus(settings, status)
 	}
 	return nil
+}
+
+func (s *Server) verifyGatewayStatus(settings *storage.Settings, status gateway.Status) error {
+	plan, err := gateway.Preview("gateway", settings.Gateway)
+	if err != nil {
+		return err
+	}
+	if status.ConfigDigest != plan.ConfigDigest {
+		return fmt.Errorf("辅助服务实际应用的网关拓扑与当前设置不一致，请恢复后重新检查")
+	}
+	if !status.Applied || status.Drift || status.RecoveryRequired || status.Rebooted {
+		return gatewayFailure(status, fmt.Errorf("网关未应用、资源存在差异或需要恢复"))
+	}
+	return s.checkGatewayRecord(settings)
 }
 
 func (s *Server) checkGatewayRecord(settings *storage.Settings) error {

@@ -22,6 +22,7 @@ const defaultGateway: GatewayConfig = {
 };
 interface GatewayStatus {
   boot_recovery?: BootRecoveryStatus;
+  sbm_version?: string; core_running?: boolean;
   platform: string; role: string; access_mode?: 'full' | 'dns'; enabled: boolean;
   helper?: { ipv6?: { prefixes: string[]; generation: number; updated_at: string; error?: string } };
   warnings: string[];
@@ -41,6 +42,7 @@ export default function Gateway() {
   const [checked, setChecked] = useState(false);
   const [revision, setRevision] = useState(0);
   const fetchSettings = useStore((state) => state.fetchSettings);
+  const fetchServiceStatus = useStore((state) => state.fetchServiceStatus);
 
   const refreshStatus = useCallback(async () => {
     const response = await gatewayApi.status();
@@ -88,6 +90,7 @@ export default function Gateway() {
     if (!draft) return;
     setBusy(name); setError(''); setDeployError('');
     if (name !== 'save') setResult(null);
+    if (name === 'check' || name === 'apply' || name === 'rollback') setChecked(false);
     try {
       if (name === 'save') {
         const response = await gatewayApi.save(draft);
@@ -115,12 +118,15 @@ export default function Gateway() {
         setResult({ title: name === 'apply' ? t('应用结果') : t('恢复结果'), data: response.data.data });
         const settingsResponse = await settingsApi.get();
         setDraft(settingsResponse.data.data); setRevision((value) => value + 1); setSaved(true); setChecked(false);
-        await fetchSettings();
+        await Promise.all([fetchSettings(), fetchServiceStatus()]);
         toast.success(name === 'apply' ? t('接入配置已应用，请按验证清单检查实际路径') : t('已恢复项目管理的接管资源'));
       }
       await refreshStatus();
     } catch (cause) {
       const message = errorMessage(cause);
+      if (name === 'apply' || name === 'rollback') {
+        await Promise.allSettled([refreshStatus(), fetchServiceStatus()]);
+      }
       if (name === 'save') setError(message);
       else {
         setDeployError(message);
@@ -233,7 +239,11 @@ export default function Gateway() {
             </AppSelect>
 
             <div className="p-3 rounded-[3px] bg-black/40 border border-white/[0.06] text-zinc-400 space-y-1">
-              <p>HOST OS: <span className="text-white font-semibold">{status?.platform || 'UNKNOWN'}</span></p>
+              <div className="flex flex-wrap gap-x-4 gap-y-1">
+                <span>HOST OS: <b className="text-white">{status?.platform || 'UNKNOWN'}</b></span>
+                {status?.sbm_version && <span>SBM: <b className="text-white">v{status.sbm_version}</b></span>}
+                {status?.core_running !== undefined && <span>CORE: <b className={status.core_running ? 'text-emerald-400' : 'text-amber-400'}>{status.core_running ? 'RUNNING' : 'STOPPED'}</b></span>}
+              </div>
               <p className="text-[11px] text-zinc-500">{t('部署角色由人工指定；即便宿主系统为 Linux 也不会自动接管网关。')}</p>
             </div>
           </div>
@@ -553,6 +563,9 @@ export default function Gateway() {
             ? (dnsBypass ? t('将在本机启用 LAN DNS 与仅针对 {p1} 的 TCP / UDP TProxy、专用防火墙和策略路由。主路由须下发旁路 DNS 并已有 FakeIP 静态路由；终端默认网关保持原值。', { p1: gateway.fakeip_range }) : t('这会修改此管理服务所在 Linux 主机的网关接管、转发、项目防火墙及可选 DHCP 服务。请确认测试设备、回程路径和维护窗口已经准备好。'))
             : t('将恢复此项目记录的系统状态并关闭接管。请安排主路由 DNS / 路由回退与终端缓存更新。')}
         </p>
+        {confirmation === 'apply' && status?.enabled && status.core_running === false && (
+          <p className="mt-2 text-xs text-amber-300">{t('当前核心已停止。确认应用后会启动核心，并解除手动停止造成的开机恢复暂停。')}</p>
+        )}
       </ConfirmModal>
     </div>
   );

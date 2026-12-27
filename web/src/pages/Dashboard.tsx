@@ -81,6 +81,7 @@ export default function Dashboard() {
   const totalNodes = subscriptions.reduce((sum, sub) => sum + sub.node_count, 0);
   const enabledSubs = subscriptions.filter(sub => sub.enabled).length;
   const isRunning = serviceStatus?.running ?? false;
+  const needsGateway = settings?.deployment_role === 'gateway' && !settings.gateway?.enabled;
 
   return (
     <div className="space-y-6">
@@ -188,9 +189,9 @@ export default function Dashboard() {
                   size="sm"
                   className="font-mono text-xs rounded-[3px] bg-[#ff5722] hover:bg-[#ff6e40] text-white font-bold uppercase tracking-wider shadow-geek-glow transition-all"
                   startContent={<Play className="size-3.5 fill-current" />}
-                  onPress={settings?.deployment_role === 'gateway' && settings.gateway?.access_mode === 'dns' && !settings.gateway.enabled ? () => navigate('/gateway') : handleStart}
+                  onPress={needsGateway ? () => navigate('/gateway') : handleStart}
                 >
-                  {settings?.deployment_role === 'gateway' && settings.gateway?.access_mode === 'dns' && !settings.gateway.enabled ? t('检查并启用') : t('启动服务')}
+                  {needsGateway ? t('检查并启用') : t('启动服务')}
                 </Button>
               )}
 
