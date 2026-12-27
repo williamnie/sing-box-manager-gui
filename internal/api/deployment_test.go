@@ -25,6 +25,14 @@ type fakeProcess struct {
 func (p *fakeProcess) ApplyConfig(b []byte) error { p.applies++; return os.WriteFile(p.path, b, 0600) }
 func (p *fakeProcess) CheckConfig([]byte) error   { p.checks++; return nil }
 func (*fakeProcess) Version() (string, error)     { return "sing-box version 1.14.1", nil }
+func (p *fakeProcess) PrepareBoot(ctx context.Context, raw []byte) (func() error, error) {
+	return func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return p.Start()
+	}, p.CheckConfig(raw)
+}
 func (p *fakeProcess) Start() error {
 	if p.failStart {
 		p.failStart = false

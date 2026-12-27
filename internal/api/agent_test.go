@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -45,6 +46,9 @@ func (p *agentProcess) CheckConfig([]byte) error {
 	return nil
 }
 func (*agentProcess) Version() (string, error) { return "sing-box version 1.14.1", nil }
+func (p *agentProcess) PrepareBoot(_ context.Context, raw []byte) (func() error, error) {
+	return p.Start, p.CheckConfig(raw)
+}
 func (p *agentProcess) Start() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()

@@ -193,7 +193,7 @@ func TestFullGatewayBootRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			applies := p.applies
+			applies, checks := p.applies, p.checks
 			if name == "network delayed" {
 				if err = s.recoverBoot(ctx, false, 0); err != nil || g.fullResumes != 2 {
 					t.Fatal("network retry", err)
@@ -204,6 +204,9 @@ func TestFullGatewayBootRecovery(t *testing.T) {
 			want := name == "reboot" || name == "network delayed" || name == "response lost"
 			if p.running != want || g.applied != want || p.applies != applies || g.resumes != 0 || !s.store.GetSettings().Gateway.Enabled {
 				t.Fatalf("unexpected result: core=%+v helper=%+v status=%+v", p, g, s.bootStatus(settings))
+			}
+			if want && p.checks != checks+1 {
+				t.Fatalf("expected one boot check before takeover, got %d", p.checks-checks)
 			}
 			if name == "start failed" && g.rollbackCount != 2 || strings.HasPrefix(name, "canceled") && (g.rollbackCount != 1 || g.rollbackCanceled) {
 				t.Fatal("failed to withdraw this takeover")

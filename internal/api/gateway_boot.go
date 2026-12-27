@@ -32,7 +32,7 @@ func (s *Server) resumeGateway(ctx context.Context, settings *storage.Settings, 
 		}
 		resume = s.gateway.ResumeFull
 	}
-	checked := false
+	var start func() error
 	// 只重试辅助服务连接与写入前的网络检查，绝不重复提交结果未知的事务。
 	for attempt := 0; attempt < 16; attempt++ {
 		if attempt > 0 {
@@ -57,11 +57,10 @@ func (s *Server) resumeGateway(ctx context.Context, settings *storage.Settings, 
 			return fmt.Errorf("旧网关状态或拓扑不一致，拒绝自动恢复")
 		}
 		// 直接启动已应用文件，避免将保存但未应用的策略带入本次启动。
-		if !checked {
-			if err = s.checkBootConfig(settings); err != nil {
+		if start == nil {
+			if start, err = s.prepareBootCore(ctx, settings); err != nil {
 				return err
 			}
-			checked = true
 		}
 		result, resumeErr := resume(ctx, c)
 		if resumeErr != nil {
@@ -89,18 +88,18 @@ func (s *Server) resumeGateway(ctx context.Context, settings *storage.Settings, 
 		if !result.Applied || result.Rebooted || result.Drift || result.RecoveryRequired || result.ConfigDigest != plan.ConfigDigest {
 			return gatewayFailure(result, fmt.Errorf("辅助服务未确认接管已恢复"))
 		}
-		return s.startResumedGateway(ctx)
+		return s.startResumedGateway(start)
 	}
 	return err
 }
 
-func (s *Server) startResumedGateway(ctx context.Context) error {
-	err := s.startBootCore(ctx)
+func (s *Server) startResumedGateway(start func() error) error {
+	err := start()
 	if err == nil {
 		logger.Printf("主机重启后已恢复接管并启动核心")
 		return nil
 	}
-	// Start 已做健康检查和失败停机。仅撤回本次接管，保留原恢复点和用户配置。
+	// 启动流程已做健康检查和失败停机。仅撤回本次接管，保留原恢复点和用户配置。
 	if s.processManager.IsRunning() {
 		return fmt.Errorf("核心仍在运行，保留网关资源等待核对：%w", err)
 	}

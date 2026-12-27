@@ -2,12 +2,14 @@ package api
 
 import (
 	"context"
+
 	"github.com/xiaobei/singbox-manager/internal/gateway"
 )
 
 type processController interface {
 	ApplyConfig([]byte) error
 	CheckConfig([]byte) error
+	PrepareBoot(context.Context, []byte) (func() error, error)
 	Version() (string, error)
 	Start() error
 	Stop() error

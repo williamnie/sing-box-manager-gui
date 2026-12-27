@@ -198,8 +198,9 @@ func (s *Server) recoverBoot(ctx context.Context, blocked bool, delay time.Durat
 	case record.Mode == "full" && record.Topology != "":
 		err = s.resumeGateway(ctx, settings, record.Topology, delay)
 	case record.Mode == "desktop" && !settings.Gateway.Enabled:
-		if err = s.checkBootConfig(settings); err == nil {
-			err = s.startBootCore(ctx)
+		var start func() error
+		if start, err = s.prepareBootCore(ctx, settings); err == nil {
+			err = start()
 		}
 	default:
 		err = errors.New("开机恢复模式与已应用的配置不匹配")
@@ -211,22 +212,15 @@ func (s *Server) recoverBoot(ctx context.Context, blocked bool, delay time.Durat
 	return errors.Join(err, s.saveBootRecord(record))
 }
 
-func (s *Server) startBootCore(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return s.processManager.Start()
-}
-
-func (s *Server) checkBootConfig(settings *storage.Settings) error {
+func (s *Server) prepareBootCore(ctx context.Context, settings *storage.Settings) (func() error, error) {
 	raw, exists, err := s.readAppliedConfig()
 	if err != nil || !exists {
-		return errors.New("无法读取已应用的核心配置")
+		return nil, errors.New("无法读取已应用的核心配置")
 	}
 	if bootMode(settings) != "dns" && !matchesBootMode(raw, settings) {
-		return errors.New("开机恢复模式与已应用的配置不匹配")
+		return nil, errors.New("开机恢复模式与已应用的配置不匹配")
 	}
-	return s.processManager.CheckConfig(raw)
+	return s.processManager.PrepareBoot(ctx, raw)
 }
 
 // 只核对接管相关字段。不能用当前草案重建配置，否则会把未应用的更改带入启动。
