@@ -55,6 +55,11 @@ func (s *Server) buildSettings(settings *storage.Settings, preview bool) (string
 	return s.buildData(data, preview)
 }
 
+// buildBaseData 只生成当前数据配置，不施加已发布补丁，用于校验数据修改本身是否合法。
+func (s *Server) buildBaseData(data *storage.AppData, preview bool) (string, error) {
+	return s.dataBuilder(data, preview).BuildJSON()
+}
+
 func (s *Server) buildData(data *storage.AppData, preview bool) (string, error) {
 	return buildPublishedConfig(s.dataBuilder(data, preview), data)
 }

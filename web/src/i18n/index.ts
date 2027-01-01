@@ -107,21 +107,29 @@ function getCompiledTemplates(backendTemplates: Array<[string, string]>) {
   return compiledTemplates;
 }
 
+function translateBackendMessage(message: string, depth: number): string {
+  if (!english) return message;
+  if (Object.hasOwn(english.en, message)) return english.en[message];
+  if (depth >= 4) return message;
+  for (const { re, replacement } of getCompiledTemplates(english.backendTemplates)) {
+    const match = message.match(re);
+    if (match) {
+      return replacement.replace(/\{(\d+)\}/g, (_, index) =>
+        translateBackendMessage(match[Number(index) + 1] ?? '', depth + 1));
+    }
+  }
+  return message;
+}
+
 /**
  * Translate a message composed by the backend. Exact matches use the main
  * dictionary; runtime-composed messages (`"prefix: " + err` or fmt.Sprintf)
- * are matched against the backend templates, and unknown messages pass
- * through unchanged. Chinese never needs this — it returns as-is.
+ * are matched against the backend templates, nested captured messages are
+ * translated recursively, and unknown messages pass through unchanged.
+ * Chinese never needs this — it returns as-is.
  */
 export function translateBackend(message: string | undefined | null): string {
   if (!message) return '';
   if (current === 'zh-CN' || !english) return message;
-  if (Object.hasOwn(english.en, message)) return english.en[message];
-  for (const { re, replacement } of getCompiledTemplates(english.backendTemplates)) {
-    const match = message.match(re);
-    if (match) {
-      return replacement.replace(/\{(\d+)\}/g, (_, index) => match[Number(index) + 1]);
-    }
-  }
-  return message;
+  return translateBackendMessage(message, 0);
 }

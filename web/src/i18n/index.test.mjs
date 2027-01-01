@@ -95,6 +95,21 @@ test('only unchanged built-in preset names are localized', async () => {
   assert.equal(presetLabel('ad-block', '广告拦截'), '广告拦截');
 });
 
+test('nested patch and publication errors translate every layer', async () => {
+  await setLocale('en');
+  assert.equal(
+    translateBackend('配置补丁第 1 条：select 命中 0 个节点，需要恰好命中 1 个'),
+    'Configuration patch operation 1: select matched 0 nodes; it must match exactly 1');
+  assert.equal(
+    translateBackend('JSON Patch 第 1 条操作 test "/log/level" 失败，请检查路径和目标值'),
+    'JSON Patch operation 1 test "/log/level" failed. Check the path and target value.');
+  assert.equal(
+    translateBackend('补丁发布尚未恢复: 运行配置已在补丁发布之外变更'),
+    'Patch publication has not recovered: The running configuration changed outside patch publication');
+  assert.equal(translateBackend('网关配置请在「部署与设备」中应用'), 'Apply gateway configuration on the Deployment page');
+  await setLocale('zh-CN');
+});
+
 test('the initial language follows English browsers, defaults to Chinese and respects a saved choice', async (context) => {
   const originals = ['navigator', 'localStorage'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   context.after(() => {

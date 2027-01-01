@@ -520,6 +520,10 @@ func TestPrepareStartupSkipsBootRecoveryWhenPatchUnresolved(t *testing.T) {
 	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "补丁发布尚未恢复") {
 		t.Fatalf("write gate did not block writes: %d %s", response.Code, response.Body.String())
 	}
+	rollback := request(s2, "POST", "/api/gateway/rollback", nil, cookie, "")
+	if rollback.Code == http.StatusServiceUnavailable {
+		t.Fatalf("recovery endpoint remained blocked: %d %s", rollback.Code, rollback.Body.String())
+	}
 
 	// 人工删除恢复点后状态清除，写入与开机自动恢复恢复可用。
 	if err := os.Remove(s2.configPatchPublicationPath()); err != nil {
@@ -532,5 +536,159 @@ func TestPrepareStartupSkipsBootRecoveryWhenPatchUnresolved(t *testing.T) {
 	s2.PrepareStartup(context.Background())
 	if p2.starts != 1 {
 		t.Fatalf("boot recovery did not resume after clearing the recovery point: starts=%d", p2.starts)
+	}
+}
+
+func TestConfigPatchWriteGateExemptions(t *testing.T) {
+	cases := map[string]bool{
+		"/api/auth/password":                 true,
+		"/api/config/check":                  true,
+		"/api/gateway/preview":               true,
+		"/api/gateway/rollback":              true,
+		"/api/service/stop":                  true,
+		"/api/agent/changesets/abc/resolve":  true,
+		"/api/agent/changesets/abc/rollback": true,
+		"/api/agent/changesets/abc/apply":    false,
+		"/api/config/patch":                  false,
+		"/api/config/apply":                  false,
+		"/api/gateway/apply":                 false,
+		"/api/service/reload":                false,
+		"/api/settings":                      false,
+		"/api/agent/v1/changesets/abc/apply": false,
+	}
+	for path, want := range cases {
+		if got := configPatchWriteExempt(path); got != want {
+			t.Errorf("configPatchWriteExempt(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+func TestConfigPatchPublishChecksRuleSets(t *testing.T) {
+	s := testServer(t)
+	core := &patchTestProcess{fakeProcess: &fakeProcess{path: s.resolvePath(s.store.GetSettings().ConfigPath)}}
+	s.processManager = core
+	cookie := setup(t, s)
+	addGeositeRule(t, s, "sbm-publish-gone")
+	s.probeRuleSet = statusFor()
+	state := readConfigPatchState(t, s, cookie)
+	response := request(s, "PUT", "/api/config/patch", map[string]string{
+		"revision": state.Data.Revision,
+		"patch":    `[{"op":"replace","path":"/log/level","value":"debug"}]`,
+	}, cookie, "")
+	if response.Code != 200 {
+		t.Fatal(response.Code, response.Body.String())
+	}
+	check := request(s, "POST", "/api/config/check?patch=draft", nil, cookie, "")
+	if check.Code != 200 {
+		t.Fatal(check.Code, check.Body.String())
+	}
+	var result struct {
+		Data struct {
+			Revision string `json:"revision"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(check.Body.Bytes(), &result); err != nil || result.Data.Revision == "" {
+		t.Fatalf("missing check revision: %v %s", err, check.Body.String())
+	}
+	s.probeRuleSet = statusFor("sbm-publish-gone")
+	response = request(s, "POST", "/api/config/apply?patch=draft", map[string]string{"revision": result.Data.Revision}, cookie, "")
+	if response.Code != 400 || !strings.Contains(response.Body.String(), "geosite-sbm-publish-gone") {
+		t.Fatalf("publish did not check rule sets: %d %s", response.Code, response.Body.String())
+	}
+	if core.applies != 0 || s.store.GetConfigPatch().Published != "" || s.configPatchPublicationPending() {
+		t.Fatalf("publish touched the core or patch state despite a missing rule set: %+v", s.store.GetConfigPatch())
+	}
+}
+
+func TestAgentApplyPreservesPublishedPatch(t *testing.T) {
+	f := newAgentFixture(t)
+	const published = `[{"op":"add","path":"/inbounds/-","value":{"type":"mixed","tag":"patch-marker","listen":"127.0.0.1","listen_port":2081}}]`
+	if err := f.s.store.UpdateConfigPatch(storage.ConfigPatch{Draft: published, Published: published}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := f.s.buildData(f.s.store.Snapshot(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.p.path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cs := f.create(t, ruleOp("with-patch", "patch.example"))
+	f.apply(t, cs.Data.ID)
+	if !appliedHas(t, f.p, "patch-marker") || !appliedHas(t, f.p, "patch.example") {
+		t.Fatalf("agent apply dropped the published patch: %s", mustReadFile(t, f.p.path))
+	}
+}
+
+func mustReadFile(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestPrepareStartupSkipsAgentRecoveryWhenPatchUnresolved(t *testing.T) {
+	f := newAgentFixture(t)
+	s := f.s
+	s.bootID = func() string { return "boot-A" }
+	draft := storage.ConfigPatch{Draft: `[{"op":"replace","path":"/log/level","value":"debug"}]`}
+	published := storage.ConfigPatch{Draft: draft.Draft, Published: draft.Draft}
+	if err := s.store.UpdateConfigPatch(draft); err != nil {
+		t.Fatal(err)
+	}
+	cs := f.create(t, ruleOp("pending-agent", "pending-agent.example"))
+	f.apply(t, cs.Data.ID)
+	point := configPatchPublication{
+		Before: patchRevision(draft), After: patchRevision(published), Candidate: configHash([]byte(`{"candidate":true}`)),
+		Config: []byte(`{"old":true}`), ConfigExists: true, Running: true, BootID: "boot-A",
+	}
+	record, err := json.Marshal(point)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := privateWrite(s.configPatchPublicationPath(), record); err != nil {
+		t.Fatal(err)
+	}
+	s2, p2 := restartServer(t, f, "boot-A", false)
+	s2.PrepareStartup(context.Background())
+	view, ok := s2.getChangesetView(cs.Data.ID)
+	if !ok || view["state"] != csPending || !appliedHas(t, p2, "pending-agent.example") {
+		t.Fatalf("unresolved patch publication did not skip agent recovery: state=%v ok=%v", view["state"], ok)
+	}
+	if err := os.Remove(s2.configPatchPublicationPath()); err != nil {
+		t.Fatal(err)
+	}
+	s2.PrepareStartup(context.Background())
+	view, _ = s2.getChangesetView(cs.Data.ID)
+	if view["state"] != csRolledBack {
+		t.Fatalf("agent recovery did not resume after clearing the recovery point: %v", view["state"])
+	}
+}
+
+func TestDataChangeValidationIgnoresInvalidPublishedPatch(t *testing.T) {
+	s, cookie, _ := proxyPlanFixture(t)
+	settings := s.store.GetSettings()
+	settings.AutoApply = false
+	settings.LogLevel = "debug"
+	if err := s.store.UpdateSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	const stale = `[{"op":"test","path":"/log/level","value":"info"}]`
+	if err := s.store.UpdateConfigPatch(storage.ConfigPatch{Draft: stale, Published: stale}); err != nil {
+		t.Fatal(err)
+	}
+	if state := readConfigPatchState(t, s, cookie); state.Data.PublishedError == "" {
+		t.Fatal("expected the published patch to be reported as invalid")
+	}
+	filter := s.store.GetFilters()[0]
+	filter.Enabled = false
+	response := request(s, "PUT", "/api/filters/"+filter.ID, filter, cookie, "")
+	if response.Code != 200 {
+		t.Fatalf("invalid published patch blocked a data change: %d %s", response.Code, response.Body.String())
+	}
+	if s.store.GetFilters()[0].Enabled {
+		t.Fatal("filter change was not saved")
 	}
 }

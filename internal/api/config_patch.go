@@ -148,6 +148,10 @@ func (s *Server) publishConfigPatch(c *gin.Context) {
 		c.JSON(409, gin.H{"error": err.Error()})
 		return
 	}
+	if err := s.requireRuleSets(c.Request.Context(), []byte(raw)); err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
 	next := old
 	next.Published = next.Draft
 	if status, err := s.applyConfigPatch([]byte(raw), old, next); err != nil {

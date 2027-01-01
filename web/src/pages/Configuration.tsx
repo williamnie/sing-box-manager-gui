@@ -168,7 +168,7 @@ export default function Configuration() {
         <div role="alert" className="space-y-1 rounded-[3px] border border-amber-500/30 bg-amber-500/10 p-3.5 font-mono text-xs text-amber-800 dark:text-amber-300">
           <p className="font-semibold">{t('补丁发布尚未恢复，配置写入已暂停')}</p>
           {publicationError && <p className="whitespace-pre-wrap break-words">{t('原因：{p1}', { p1: translateBackend(publicationError) })}</p>}
-          <p>{t('恢复前配置写入与开机自动恢复均已暂停。可在数据目录删除 config-patch-pending.json 以保留当前运行配置，或恢复发布前配置后重启管理器，让自动恢复完成。')}</p>
+          <p>{t('恢复前配置写入与开机自动恢复均已暂停。可在数据目录删除 config-patch-pending.json 并重启管理器以保留当前运行配置，或恢复发布前配置后重启管理器，让自动恢复完成。')}</p>
         </div>
       )}
 

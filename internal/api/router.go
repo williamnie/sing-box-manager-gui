@@ -180,7 +180,7 @@ func (s *Server) setupRoutes() {
 			if !strings.HasPrefix(c.Request.URL.Path, "/api/runtime/") {
 				s.writeMu.Lock()
 				defer s.writeMu.Unlock()
-				if !s.configPatchWriteGate(c) {
+				if !configPatchWriteExempt(c.Request.URL.Path) && !s.configPatchWriteGate(c) {
 					return
 				}
 			}

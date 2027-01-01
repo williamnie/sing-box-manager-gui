@@ -28,7 +28,7 @@ func (s *Server) migrationPreview(c *gin.Context) {
 		return
 	}
 	candidate := prepareImport(s.store.Snapshot(), report.Policy)
-	if _, err := s.buildData(candidate, true); err != nil {
+	if _, err := s.buildBaseData(candidate, true); err != nil {
 		report.Blockers = append(report.Blockers, "配置语义校验失败: "+err.Error())
 	}
 	data, _ := json.Marshal(report.Policy)
@@ -66,7 +66,7 @@ func (s *Server) migrationImport(c *gin.Context) {
 		return
 	}
 	candidate := prepareImport(data, report.Policy)
-	if _, err = s.buildData(candidate, true); err != nil {
+	if _, err = s.buildBaseData(candidate, true); err != nil {
 		c.JSON(400, gin.H{"error": "配置语义校验失败: " + err.Error()})
 		return
 	}

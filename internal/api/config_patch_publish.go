@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/xiaobei/singbox-manager/internal/logger"
@@ -58,7 +59,7 @@ func (s *Server) applyConfigPatch(raw []byte, old, next storage.ConfigPatch) (st
 	defer func() {
 		if !committed {
 			if err := s.recoverConfigPatchPublicationTracked(); err != nil {
-				logger.Printf("补丁发布自动恢复失败: %v", err)
+				logger.Printf("补丁发布自动恢复失败: %s", logger.Redact(err.Error()))
 				status = http.StatusInternalServerError
 				result = errors.Join(result, fmt.Errorf("恢复补丁发布失败: %w", err))
 			}
@@ -92,7 +93,7 @@ func (s *Server) RecoverConfigPatchPublication() error {
 // 由界面提示待恢复状态和人工处理方法。
 func (s *Server) PrepareStartup(ctx context.Context) {
 	if err := s.RecoverConfigPatchPublication(); err != nil {
-		logger.Printf("补丁发布恢复失败，配置写入已暂停并跳过开机自动恢复: %v", err)
+		logger.Printf("补丁发布恢复失败，配置写入已暂停并跳过开机自动恢复: %s", logger.Redact(err.Error()))
 		return
 	}
 	s.RecoverStartup(ctx)
@@ -121,17 +122,44 @@ func (s *Server) setConfigPatchRecoveryFailure(err error) {
 func (s *Server) configPatchRecoveryFailure() string {
 	s.configPatchMu.Lock()
 	defer s.configPatchMu.Unlock()
+	if !s.configPatchPublicationPending() {
+		s.configPatchError = ""
+		return ""
+	}
 	return s.configPatchError
 }
 
-func (s *Server) configPatchWriteGate(c *gin.Context) bool {
-	if s.configPatchPublicationPending() {
-		if err := s.RecoverConfigPatchPublication(); err != nil {
-			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "补丁发布尚未恢复: " + err.Error()})
-			return false
-		}
+// configPatchWriteExempt 返回补丁发布待恢复期间仍需可用的非配置写入入口：
+// 认证、只读校验、网关/服务恢复以及 Agent 管理员处理与令牌管理。
+func configPatchWriteExempt(path string) bool {
+	if strings.HasPrefix(path, "/api/auth/") {
+		return true
 	}
-	return true
+	switch path {
+	case "/api/config/check", "/api/gateway/preview", "/api/gateway/check",
+		"/api/proxy-plan/preview", "/api/config/import/preview", "/api/migration/preview",
+		"/api/nodes/parse", "/api/update/check",
+		"/api/gateway/rollback", "/api/gateway/restart-manager",
+		"/api/service/start", "/api/service/stop", "/api/service/restart":
+		return true
+	}
+	if strings.HasPrefix(path, "/api/agent/") {
+		return !strings.HasSuffix(path, "/apply")
+	}
+	return false
+}
+
+func (s *Server) configPatchWriteGate(c *gin.Context) bool {
+	if !s.configPatchPublicationPending() {
+		return true
+	}
+	// 恢复只在启动、发布失败补偿和内核安装时尝试；门禁直接拒绝，避免每个写请求都阻塞重试。
+	message := "补丁发布尚未恢复"
+	if failure := s.configPatchRecoveryFailure(); failure != "" {
+		message += ": " + failure
+	}
+	c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": message})
+	return false
 }
 
 func (s *Server) recoverConfigPatchPublication() error {
