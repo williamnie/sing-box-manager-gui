@@ -39,6 +39,9 @@ export default function Configuration() {
   const patchPreview = diff?.patch_revision && diff.patch_revision === patch?.revision ? diff : null;
   const gateway = settings?.deployment_role === 'gateway';
   const canApplyHere = !gateway || (gatewayEnabled && patchPending);
+  const publicationPending = patch?.publication_pending ?? false;
+  const publicationError = patch?.publication_error ?? '';
+  const publishedError = patch?.published_error ?? '';
 
   const refresh = useCallback(async () => {
     setBusy('preview'); setError(''); setPatchError(''); setCheckedRevision(''); setCheckResult('');
@@ -160,6 +163,22 @@ export default function Configuration() {
       <p className="text-xs font-mono text-zinc-500">
         {t('比较已加载应用的原生 JSON 配置与根据当前设置实时编译的候选配置。敏感凭据已在服务端脱敏；大配置仅展示开头片段，可下载完整脱敏内容供审阅。')}
       </p>
+
+      {publicationPending && (
+        <div role="alert" className="space-y-1 rounded-[3px] border border-amber-500/30 bg-amber-500/10 p-3.5 font-mono text-xs text-amber-800 dark:text-amber-300">
+          <p className="font-semibold">{t('补丁发布尚未恢复，配置写入已暂停')}</p>
+          {publicationError && <p className="whitespace-pre-wrap break-words">{t('原因：{p1}', { p1: translateBackend(publicationError) })}</p>}
+          <p>{t('恢复前配置写入与开机自动恢复均已暂停。可在数据目录删除 config-patch-pending.json 以保留当前运行配置，或恢复发布前配置后重启管理器，让自动恢复完成。')}</p>
+        </div>
+      )}
+
+      {publishedError && (
+        <div role="alert" className="space-y-1 rounded-[3px] border border-rose-500/30 bg-rose-500/10 p-3.5 font-mono text-xs text-rose-700 dark:text-rose-300">
+          <p className="font-semibold">{t('已发布补丁失效')}</p>
+          <p className="whitespace-pre-wrap break-words">{t('原因：{p1}', { p1: translateBackend(publishedError) })}</p>
+          <p>{t('后续自动应用会持续失败。请恢复被修改的节点、规则或分组，或修改补丁后重新发布；也可将草案保存为空数组 [] 并发布以移除补丁。')}</p>
+        </div>
+      )}
 
       {patch && (
         <ConfigPatchEditor

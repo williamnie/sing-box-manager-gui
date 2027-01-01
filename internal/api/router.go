@@ -73,6 +73,8 @@ type Server struct {
 	probeRuleSet      func(context.Context, string) (int, error) // 测试替换，默认直连请求
 	bootID            func() string
 	bootWarning       atomic.Pointer[bootStatus]
+	configPatchMu     sync.Mutex
+	configPatchError  string // 最近一次补丁发布恢复失败原因，供界面提示人工处理
 	router            *gin.Engine
 	sbmPath           string // sbm 可执行文件路径
 	port              int    // Web 服务端口
@@ -134,7 +136,7 @@ func NewServer(store *storage.JSONStore, processManager *daemon.ProcessManager, 
 	kernelManager.SetInstallHook(func(candidate string) error {
 		s.operationMu.Lock()
 		defer s.operationMu.Unlock()
-		if err := s.recoverConfigPatchPublication(); err != nil {
+		if err := s.recoverConfigPatchPublicationTracked(); err != nil {
 			return fmt.Errorf("补丁发布尚未恢复: %w", err)
 		}
 		return processManager.InstallKernel(candidate)

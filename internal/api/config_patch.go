@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/xiaobei/singbox-manager/internal/builder"
 	"github.com/xiaobei/singbox-manager/internal/configpatch"
+	"github.com/xiaobei/singbox-manager/internal/logger"
 	"github.com/xiaobei/singbox-manager/internal/storage"
 )
 
@@ -17,6 +18,11 @@ func renderConfig(b *builder.ConfigBuilder, settings *storage.Settings, text str
 	if err != nil || text == "" {
 		return base, nil, err
 	}
+	return applyConfigPatchToBase(base, settings, text)
+}
+
+// applyConfigPatchToBase 在已生成的配置上执行补丁与网关约束校验。
+func applyConfigPatchToBase(base string, settings *storage.Settings, text string) (string, []configpatch.Change, error) {
 	patch, err := configpatch.Parse(text)
 	if err != nil {
 		return "", nil, err
@@ -37,16 +43,40 @@ func patchRevision(patch storage.ConfigPatch) string {
 	return configHash(raw)
 }
 
-func patchDraftResponse(c *gin.Context, patch storage.ConfigPatch) {
-	c.Header("Cache-Control", "no-store")
-	c.JSON(200, gin.H{"data": gin.H{
+// publishedPatchError 返回已发布补丁在当前节点和规则下失效的原因。
+func (s *Server) publishedPatchError(data *storage.AppData) string {
+	published := data.PatchState().Published
+	if published == "" {
+		return ""
+	}
+	base, err := s.dataBuilder(data, true).BuildJSON()
+	if err != nil {
+		return ""
+	}
+	if _, _, err := applyConfigPatchToBase(base, data.Settings, published); err != nil {
+		return logger.Redact(err.Error())
+	}
+	return ""
+}
+
+func (s *Server) patchDraftResponse(c *gin.Context, patch storage.ConfigPatch) {
+	state := s.store.Snapshot()
+	state.ConfigPatch = &patch
+	data := gin.H{
 		"draft": patch.Draft, "published": patch.Published != "",
 		"pending": patch.Draft != patch.Published, "revision": patchRevision(patch),
-	}})
+		"published_error": s.publishedPatchError(state),
+	}
+	if s.configPatchPublicationPending() {
+		data["publication_pending"] = true
+		data["publication_error"] = s.configPatchRecoveryFailure()
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(200, gin.H{"data": data})
 }
 
 func (s *Server) getConfigPatch(c *gin.Context) {
-	patchDraftResponse(c, s.store.GetConfigPatch())
+	s.patchDraftResponse(c, s.store.GetConfigPatch())
 }
 
 func (s *Server) saveConfigPatch(c *gin.Context) {
@@ -82,7 +112,7 @@ func (s *Server) saveConfigPatch(c *gin.Context) {
 			return
 		}
 	}
-	patchDraftResponse(c, patch)
+	s.patchDraftResponse(c, patch)
 }
 
 func patchCheckRevision(raw string, patch storage.ConfigPatch) string {

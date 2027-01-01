@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,7 +57,7 @@ func (s *Server) applyConfigPatch(raw []byte, old, next storage.ConfigPatch) (st
 	committed := false
 	defer func() {
 		if !committed {
-			if err := s.recoverConfigPatchPublication(); err != nil {
+			if err := s.recoverConfigPatchPublicationTracked(); err != nil {
 				logger.Printf("补丁发布自动恢复失败: %v", err)
 				status = http.StatusInternalServerError
 				result = errors.Join(result, fmt.Errorf("恢复补丁发布失败: %w", err))
@@ -83,7 +84,44 @@ func (s *Server) applyConfigPatch(raw []byte, old, next storage.ConfigPatch) (st
 func (s *Server) RecoverConfigPatchPublication() error {
 	s.operationMu.Lock()
 	defer s.operationMu.Unlock()
-	return s.recoverConfigPatchPublication()
+	return s.recoverConfigPatchPublicationTracked()
+}
+
+// PrepareStartup 在开放 API 和启动调度前结算未完成的补丁发布。
+// 恢复失败时不阻塞管理器启动：保留恢复点、暂停配置写入并跳过开机与 Agent 自动恢复，
+// 由界面提示待恢复状态和人工处理方法。
+func (s *Server) PrepareStartup(ctx context.Context) {
+	if err := s.RecoverConfigPatchPublication(); err != nil {
+		logger.Printf("补丁发布恢复失败，配置写入已暂停并跳过开机自动恢复: %v", err)
+		return
+	}
+	s.RecoverStartup(ctx)
+}
+
+func (s *Server) recoverConfigPatchPublicationTracked() error {
+	err := s.recoverConfigPatchPublication()
+	if s.configPatchPublicationPending() {
+		s.setConfigPatchRecoveryFailure(err)
+	} else {
+		s.setConfigPatchRecoveryFailure(nil)
+	}
+	return err
+}
+
+func (s *Server) setConfigPatchRecoveryFailure(err error) {
+	s.configPatchMu.Lock()
+	defer s.configPatchMu.Unlock()
+	if err == nil {
+		s.configPatchError = ""
+		return
+	}
+	s.configPatchError = logger.Redact(err.Error())
+}
+
+func (s *Server) configPatchRecoveryFailure() string {
+	s.configPatchMu.Lock()
+	defer s.configPatchMu.Unlock()
+	return s.configPatchError
 }
 
 func (s *Server) configPatchWriteGate(c *gin.Context) bool {

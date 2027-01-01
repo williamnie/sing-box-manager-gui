@@ -310,7 +310,11 @@ func (p Patch) operationError(index int) error {
 	if p.selectors[index] != nil {
 		return fmt.Errorf("配置补丁第 %d 条已命中节点，但 %s 失败，请检查相对路径或目标值", index+1, change.Op)
 	}
-	return fmt.Errorf("JSON Patch 第 %d 条操作 %s %.160q 失败，请检查路径和目标值", index+1, change.Op, change.Path)
+	path := []rune(change.Path)
+	if len(path) > 160 {
+		path = path[:160]
+	}
+	return fmt.Errorf("JSON Patch 第 %d 条操作 %s %q 失败，请检查路径和目标值", index+1, change.Op, string(path))
 }
 
 var pointerUnescape = strings.NewReplacer("~1", "/", "~0", "~")

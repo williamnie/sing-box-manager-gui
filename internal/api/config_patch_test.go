@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -392,5 +393,144 @@ func TestConfigPatchProtectsDNSBypassProjection(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+type configPatchStateResponse struct {
+	Data struct {
+		Revision           string `json:"revision"`
+		PublicationPending bool   `json:"publication_pending"`
+		PublicationError   string `json:"publication_error"`
+		PublishedError     string `json:"published_error"`
+	} `json:"data"`
+}
+
+func readConfigPatchState(t *testing.T, s *Server, cookie *http.Cookie) configPatchStateResponse {
+	t.Helper()
+	response := request(s, "GET", "/api/config/patch", nil, cookie, "")
+	if response.Code != 200 {
+		t.Fatalf("GET /api/config/patch: %d %s", response.Code, response.Body.String())
+	}
+	var state configPatchStateResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &state); err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+func TestConfigPatchPublishedInvalidReported(t *testing.T) {
+	s := testServer(t)
+	core := &patchTestProcess{fakeProcess: &fakeProcess{path: s.resolvePath(s.store.GetSettings().ConfigPath)}}
+	s.processManager = core
+	cookie := setup(t, s)
+	save := func(patch string, status int) {
+		t.Helper()
+		state := readConfigPatchState(t, s, cookie)
+		response := request(s, "PUT", "/api/config/patch", map[string]string{"revision": state.Data.Revision, "patch": patch}, cookie, "")
+		if response.Code != status {
+			t.Fatalf("PUT patch: %d %s", response.Code, response.Body.String())
+		}
+	}
+	publish := func() {
+		t.Helper()
+		check := request(s, "POST", "/api/config/check?patch=draft", nil, cookie, "")
+		if check.Code != 200 {
+			t.Fatalf("check: %d %s", check.Code, check.Body.String())
+		}
+		var result struct {
+			Data struct {
+				Revision string `json:"revision"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(check.Body.Bytes(), &result); err != nil || result.Data.Revision == "" {
+			t.Fatalf("missing check revision: %v %s", err, check.Body.String())
+		}
+		response := request(s, "POST", "/api/config/apply?patch=draft", map[string]string{"revision": result.Data.Revision}, cookie, "")
+		if response.Code != 200 {
+			t.Fatalf("publish: %d %s", response.Code, response.Body.String())
+		}
+	}
+	if state := readConfigPatchState(t, s, cookie); state.Data.PublishedError != "" {
+		t.Fatalf("unexpected published error before publishing: %s", state.Data.PublishedError)
+	}
+	save(`[{"op":"test","path":"/log/level","value":"info"}]`, 200)
+	publish()
+	if state := readConfigPatchState(t, s, cookie); state.Data.PublishedError != "" {
+		t.Fatalf("unexpected published error for a valid patch: %s", state.Data.PublishedError)
+	}
+	settings := s.store.GetSettings()
+	settings.LogLevel = "debug"
+	if err := s.store.UpdateSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	invalid := readConfigPatchState(t, s, cookie).Data.PublishedError
+	if !strings.Contains(invalid, "JSON Patch 第 1 条") || strings.Contains(invalid, "info") {
+		t.Fatalf("missing published patch failure or leaked value: %q", invalid)
+	}
+	if err := s.autoApplyConfig(); err == nil || !strings.Contains(err.Error(), "JSON Patch 第 1 条") {
+		t.Fatalf("automatic apply did not reject the invalid published patch: %v", err)
+	}
+	save("[]", 200)
+	publish()
+	if state := readConfigPatchState(t, s, cookie); state.Data.PublishedError != "" || s.store.GetConfigPatch() != (storage.ConfigPatch{}) {
+		t.Fatalf("clearing the patch did not clear the failure: %+v %+v", state.Data, s.store.GetConfigPatch())
+	}
+}
+
+func TestPrepareStartupSkipsBootRecoveryWhenPatchUnresolved(t *testing.T) {
+	f := newAgentFixture(t)
+	s := f.s
+	s.bootID = func() string { return "boot-A" }
+	setBootSwitch(t, s, f.cookie, "desktop", true, 200)
+	draft := storage.ConfigPatch{Draft: `[{"op":"replace","path":"/log/level","value":"debug"}]`}
+	published := storage.ConfigPatch{Draft: draft.Draft, Published: draft.Draft}
+	if err := s.store.UpdateConfigPatch(draft); err != nil {
+		t.Fatal(err)
+	}
+	point := configPatchPublication{
+		Before: patchRevision(draft), After: patchRevision(published), Candidate: configHash([]byte(`{"candidate":true}`)),
+		Config: []byte(`{"old":true}`), ConfigExists: true, Running: false, BootID: "boot-A",
+	}
+	record, err := json.Marshal(point)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := privateWrite(s.configPatchPublicationPath(), record); err != nil {
+		t.Fatal(err)
+	}
+	// 已应用配置本身有效且符合开机恢复条件，但在补丁发布之外发生了变化。
+	s2, p2 := restartServer(t, f, "boot-B", false)
+	s2.PrepareStartup(context.Background())
+	if p2.starts != 0 {
+		t.Fatalf("boot recovery started the core with an unresolved patch publication: starts=%d", p2.starts)
+	}
+	if !s2.configPatchPublicationPending() || s2.configPatchRecoveryFailure() == "" {
+		t.Fatal("unresolved patch publication was not retained for manual handling")
+	}
+	login := request(s2, "POST", "/api/auth/login", map[string]any{"password": "test-password-1234"}, nil, "")
+	if login.Code != 200 {
+		t.Fatalf("login after restart: %d %s", login.Code, login.Body.String())
+	}
+	cookie := login.Result().Cookies()[0]
+	state := readConfigPatchState(t, s2, cookie)
+	if !state.Data.PublicationPending || !strings.Contains(state.Data.PublicationError, "运行配置已在补丁发布之外变更") {
+		t.Fatalf("startup failure not reported to the UI: %+v", state.Data)
+	}
+	response := request(s2, "PUT", "/api/config/patch", map[string]string{"revision": state.Data.Revision, "patch": "[]"}, cookie, "")
+	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "补丁发布尚未恢复") {
+		t.Fatalf("write gate did not block writes: %d %s", response.Code, response.Body.String())
+	}
+
+	// 人工删除恢复点后状态清除，写入与开机自动恢复恢复可用。
+	if err := os.Remove(s2.configPatchPublicationPath()); err != nil {
+		t.Fatal(err)
+	}
+	cleared := readConfigPatchState(t, s2, cookie)
+	if cleared.Data.PublicationPending || cleared.Data.PublicationError != "" {
+		t.Fatalf("clearing the recovery point did not clear the status: %+v", cleared.Data)
+	}
+	s2.PrepareStartup(context.Background())
+	if p2.starts != 1 {
+		t.Fatalf("boot recovery did not resume after clearing the recovery point: starts=%d", p2.starts)
 	}
 }
