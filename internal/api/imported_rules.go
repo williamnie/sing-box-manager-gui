@@ -53,7 +53,7 @@ func (s *Server) deleteImportedRule(c *gin.Context) {
 		return
 	}
 	policy.Rules = append(policy.Rules[:index], policy.Rules[index+1:]...)
-	candidate, err := s.buildData(data, true)
+	candidate, err := s.buildBaseData(data, true)
 	if err != nil {
 		c.JSON(400, gin.H{"error": "删除后无法生成有效配置，原规则未修改：" + err.Error()})
 		return
@@ -279,13 +279,13 @@ func (s *Server) updateImportedRule(c *gin.Context) {
 // 在独立副本中为其余坏行临时填入有效出站，保留所有匹配条件及内核校验。
 // 返回的配置仅用于校验，应用入口始终从真实草案重新生成。
 func (s *Server) checkImportedRuleEdit(data *storage.AppData, index int) (string, builder.MissingImportedOutbounds, error) {
-	raw, err := s.buildData(data, true)
+	raw, err := s.buildBaseData(data, true)
 	var remaining builder.MissingImportedOutbounds
 	if !errors.As(err, &remaining) || remaining.HasRule(index) {
 		return raw, nil, err
 	}
 	var previous builder.MissingImportedOutbounds
-	_, beforeErr := s.buildData(s.store.Snapshot(), true)
+	_, beforeErr := s.buildBaseData(s.store.Snapshot(), true)
 	if !errors.As(beforeErr, &previous) || !previous.HasRule(index) {
 		return "", nil, err
 	}
@@ -293,7 +293,7 @@ func (s *Server) checkImportedRuleEdit(data *storage.AppData, index int) (string
 	for _, ref := range remaining {
 		check.Settings.ImportedPolicy.Rules[ref.Index]["outbound"] = "DIRECT"
 	}
-	raw, err = s.buildData(check, true)
+	raw, err = s.buildBaseData(check, true)
 	return raw, remaining, err
 }
 

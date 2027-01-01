@@ -7,7 +7,7 @@ import (
 
 // 过滤器开关必须与有效草案一致；失败时保留旧状态，避免界面显示关闭而内核仍运行旧组。
 func (s *Server) saveFilterChange(c *gin.Context, before, candidate *storage.AppData, filter *storage.Filter) {
-	raw, err := s.buildData(candidate, true)
+	raw, err := s.buildBaseData(candidate, true)
 	if err != nil {
 		c.JSON(400, gin.H{"error": "过滤器未更改：" + err.Error() + "。请先调整引用该组的规则或默认出口。"})
 		return

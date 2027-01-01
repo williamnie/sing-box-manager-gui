@@ -5,8 +5,7 @@ import (
 	"github.com/xiaobei/singbox-manager/internal/storage"
 )
 
-// GUI 和变更集都在所有编辑完成后的快照上检查删除，允许同一事务先解除引用。
-func (s *Server) buildDataForOps(base, candidate *storage.AppData, ops []agentOp, preview bool) (string, error) {
+func removedNodesForOps(base *storage.AppData, ops []agentOp) []storage.Node {
 	var removed []storage.Node
 	for _, op := range ops {
 		if op.Action != "delete" {
@@ -31,7 +30,18 @@ func (s *Server) buildDataForOps(base, candidate *storage.AppData, ops []agentOp
 			}
 		}
 	}
-	return s.dataBuilder(candidate, preview).WithRemovedNodes(removed).BuildJSON()
+	return removed
+}
+
+// GUI 和变更集都在所有编辑完成后的快照上检查删除，允许同一事务先解除引用。
+// baseDataForOps 只校验数据修改后的基础配置；buildDataForOps 用于实际应用的候选配置，包含已发布补丁。
+func (s *Server) baseDataForOps(base, candidate *storage.AppData, ops []agentOp, preview bool) (string, error) {
+	return s.dataBuilder(candidate, preview).WithRemovedNodes(removedNodesForOps(base, ops)).BuildJSON()
+}
+
+func (s *Server) buildDataForOps(base, candidate *storage.AppData, ops []agentOp, preview bool) (string, error) {
+	raw, _, err := renderConfig(s.dataBuilder(candidate, preview).WithRemovedNodes(removedNodesForOps(base, ops)), candidate.Settings, candidate.PatchState().Published)
+	return raw, err
 }
 
 func (s *Server) deleteNodeSource(c *gin.Context, resource string) {
@@ -42,7 +52,7 @@ func (s *Server) deleteNodeSource(c *gin.Context, resource string) {
 		c.JSON(404, gin.H{"error": err.Error()})
 		return
 	}
-	raw, err := s.buildDataForOps(base, candidate, []agentOp{op}, true)
+	raw, err := s.baseDataForOps(base, candidate, []agentOp{op}, true)
 	if err != nil {
 		c.JSON(400, gin.H{"error": "无法删除，请先检查引用：" + err.Error()})
 		return

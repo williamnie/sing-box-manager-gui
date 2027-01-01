@@ -88,7 +88,7 @@ func (s *Server) prepareProxyPlan(data *storage.AppData, plan *storage.ProxyPlan
 	} else {
 		data.Settings.ProxyPlan = plan
 	}
-	return s.buildData(data, true)
+	return s.buildBaseData(data, true)
 }
 func (s *Server) previewProxyPlan(c *gin.Context) {
 	var req proxyPlanRequest
@@ -102,7 +102,7 @@ func (s *Server) previewProxyPlan(c *gin.Context) {
 	for _, node := range data.ManualNodes {
 		oldManualIDs[node.ID] = true
 	}
-	before, beforeErr := s.buildData(data, true)
+	before, beforeErr := s.buildBaseData(data, true)
 	candidate, err := s.prepareProxyPlan(data, req.Plan)
 	if err != nil {
 		c.JSON(400, gin.H{"error": "无法整理分组：" + err.Error()})

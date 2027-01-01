@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
@@ -72,6 +73,8 @@ type Server struct {
 	probeRuleSet      func(context.Context, string) (int, error) // 测试替换，默认直连请求
 	bootID            func() string
 	bootWarning       atomic.Pointer[bootStatus]
+	configPatchMu     sync.Mutex
+	configPatchError  string // 最近一次补丁发布恢复失败原因，供界面提示人工处理
 	router            *gin.Engine
 	sbmPath           string // sbm 可执行文件路径
 	port              int    // Web 服务端口
@@ -133,12 +136,15 @@ func NewServer(store *storage.JSONStore, processManager *daemon.ProcessManager, 
 	kernelManager.SetInstallHook(func(candidate string) error {
 		s.operationMu.Lock()
 		defer s.operationMu.Unlock()
+		if err := s.recoverConfigPatchPublicationTracked(); err != nil {
+			return fmt.Errorf("补丁发布尚未恢复: %w", err)
+		}
 		return processManager.InstallKernel(candidate)
 	})
 	// 设置调度器的更新回调
 	s.scheduler.SetWriteGuard(&s.writeMu)
 	s.scheduler.SetUpdateCallback(s.autoApplyConfig)
-	s.scheduler.SetSkip(s.agentWriteBlocked)
+	s.scheduler.SetSkip(func() bool { return s.agentWriteBlocked() || s.configPatchPublicationPending() })
 
 	s.setupRoutes()
 	return s
@@ -174,6 +180,9 @@ func (s *Server) setupRoutes() {
 			if !strings.HasPrefix(c.Request.URL.Path, "/api/runtime/") {
 				s.writeMu.Lock()
 				defer s.writeMu.Unlock()
+				if !configPatchWriteExempt(c.Request.URL.Path) && !s.configPatchWriteGate(c) {
+					return
+				}
 			}
 			// 取得 writeMu 后再检查，Agent 确认窗口内只放行认证、令牌与确认/恢复操作。
 			if !strings.HasPrefix(c.Request.URL.Path, "/api/auth/") && !strings.HasPrefix(c.Request.URL.Path, "/api/agent/") && s.agentGateResponse(c) {
@@ -731,6 +740,10 @@ func (s *Server) previewConfig(c *gin.Context) {
 func (s *Server) applyConfig(c *gin.Context) {
 	s.operationMu.Lock()
 	defer s.operationMu.Unlock()
+	if c.Query("patch") == "draft" {
+		s.publishConfigPatch(c)
+		return
+	}
 	if err := s.applyManagedConfig(); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
@@ -738,7 +751,7 @@ func (s *Server) applyConfig(c *gin.Context) {
 	c.JSON(200, gin.H{"message": "配置已校验并原子应用"})
 }
 
-func (s *Server) buildConfig() (string, error) { return s.buildSettings(s.store.GetSettings(), false) }
+func (s *Server) buildConfig() (string, error) { return s.buildData(s.store.Snapshot(), false) }
 
 // resolvePath 将相对路径解析为基于数据目录的绝对路径
 func (s *Server) resolvePath(path string) string {

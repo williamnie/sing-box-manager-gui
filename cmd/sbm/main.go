@@ -145,7 +145,8 @@ func run() error {
 	server.SetAllowedNetworks(allowed)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	server.RecoverStartup(ctx)
+	// 补丁发布恢复失败时不阻塞启动：保留恢复点、暂停写入并跳过开机自动恢复，由界面提示人工处理。
+	server.PrepareStartup(ctx)
 	if _, err := os.Stat(filepath.Join(dataDir, "setup-token")); err == nil {
 		logger.Printf("首次登录初始化令牌文件: %s", filepath.Join(dataDir, "setup-token"))
 	}
